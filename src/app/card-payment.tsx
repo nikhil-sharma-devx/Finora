@@ -1,7 +1,7 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccountSelect } from '@/components/finance';
@@ -14,6 +14,7 @@ import { currencySymbol, minorToPlain, parseAmountToMinor } from '@/domain/money
 import type { AccountWithBalance } from '@/domain/types';
 import { useFormatMoney } from '@/features/privacy/privacy';
 import { useSettings } from '@/features/settings/settings-context';
+import { KeyboardView } from '@/ui/keyboard-view';
 import { DateField } from '@/ui/date-field';
 import { Icon } from '@/ui/icon';
 import { Button, Card, Chip, Skeleton, Text, TextField } from '@/ui/primitives';
@@ -90,7 +91,7 @@ export default function CardPaymentScreen() {
   const remaining = Math.max(bill.totalDueMinor - bill.paidMinor, 0);
 
   return (
-    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: t.background }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardView style={[styles.flex, { backgroundColor: t.background }]}>
       <Stack.Screen options={{ title: 'Pay card bill' }} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Card>
@@ -164,7 +165,7 @@ export default function CardPaymentScreen() {
       <View style={[styles.footer, { paddingBottom: insets.bottom + space.md, borderColor: t.border }]}>
         <Button title="Save payment" onPress={save} disabled={!valid} loading={saving} />
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardView>
   );
 }
 

@@ -30,8 +30,6 @@ export interface Transaction {
   source: TxSource;
   /** Set for imported rows so the same statement line is never imported twice. */
   dedupeKey: string | null;
-  /** File name of the attached receipt photo, if any (see features/receipts). */
-  receipt: string | null;
   createdAt: string;
   updatedAt: string;
 }

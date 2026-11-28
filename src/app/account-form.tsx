@@ -1,7 +1,7 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
-import { Alert, KeyboardAvoidingView, type AlertButton, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, type AlertButton, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { archiveAccount, deleteAccount, getAccount, isArchived, saveAccount, unarchiveAccount } from '@/db/accounts-repository';
@@ -12,6 +12,7 @@ import { currencySymbol, minorToPlain, parseAmountToMinor } from '@/domain/money
 import type { AccountType } from '@/domain/types';
 import { ensureNotificationPermission } from '@/features/notifications/notifications';
 import { useSettings } from '@/features/settings/settings-context';
+import { KeyboardView } from '@/ui/keyboard-view';
 import { DateField } from '@/ui/date-field';
 import { FORM_MAX_WIDTH } from '@/ui/layout';
 import { Icon } from '@/ui/icon';
@@ -191,7 +192,7 @@ export default function AccountFormScreen() {
   }
 
   return (
-    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: t.background }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardView style={[styles.flex, { backgroundColor: t.background }]}>
       <Stack.Screen options={{ title: id ? 'Edit account' : 'Add account' }} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {!id && (
@@ -303,7 +304,7 @@ export default function AccountFormScreen() {
         {id && <Button title="Delete" icon="trash-2" variant="danger" onPress={confirmDelete} style={styles.deleteButton} />}
         <Button title={id ? 'Save' : 'Add account'} onPress={save} loading={saving} style={styles.flex} />
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardView>
   );
 }
 

@@ -10,6 +10,7 @@ import { currencySymbol, minorToPlain, parseAmountToMinor } from '@/domain/money
 import type { AccountWithBalance } from '@/domain/types';
 import { useFormatMoney } from '@/features/privacy/privacy';
 import { useSettings } from '@/features/settings/settings-context';
+import { KeyboardView } from '@/ui/keyboard-view';
 import { Button, Card, Skeleton, Text, TextField } from '@/ui/primitives';
 import { radius, space, useTheme } from '@/ui/theme';
 import { useToast } from '@/ui/toast';
@@ -67,6 +68,7 @@ export default function CardBillScreen() {
   }
 
   return (
+    <KeyboardView style={{ flex: 1, backgroundColor: t.background }}>
     <ScrollView style={{ backgroundColor: t.background }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Stack.Screen options={{ title: 'Bill amount' }} />
       <Card>
@@ -102,6 +104,7 @@ export default function CardBillScreen() {
       <Button title="Save bill amount" onPress={() => save(amountMinor, minMinor)} disabled={!valid} loading={saving} />
       {bill.confirmed && <Button title="Use the calculated amount" variant="ghost" onPress={() => save(null, null)} disabled={saving} />}
     </ScrollView>
+    </KeyboardView>
   );
 }
 

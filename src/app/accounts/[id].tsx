@@ -10,11 +10,15 @@ import {
   listAccounts,
   listAccountTransactions,
 } from '@/db/accounts-repository';
+import { listEmis } from '@/db/emi-repository';
 import { listCategories } from '@/db/repository';
-import { accountTypeInfo, availableCreditMinor, outstandingMinor } from '@/domain/accounts';
+import { accountTypeInfo, outstandingMinor } from '@/domain/accounts';
 import { daysBetween } from '@/domain/credit-card';
 import { formatDay, todayIso } from '@/domain/dates';
+import { runningEmiBalanceMinor } from '@/domain/emi';
 import { useArchiveAccount } from '@/features/accounts/archive-account';
+import { CardEmiSection, emiOutstandingMinor } from '@/features/accounts/card-emis';
+import { CardRewardsSection } from '@/features/accounts/card-rewards-section';
 import { useFormatMoney, usePrivacy } from '@/features/privacy/privacy';
 import { useSettings } from '@/features/settings/settings-context';
 import { useLiveQuery } from '@/lib/use-live-query';
@@ -56,12 +60,13 @@ export default function AccountDetailScreen() {
       const account = await getAccount(db, id, today);
       if (!account) return null;
       const isCard = account.type === 'credit_card';
-      const [accounts, categories, transactions, bills, cycle] = await Promise.all([
+      const [accounts, categories, transactions, bills, cycle, emis] = await Promise.all([
         listAccounts(db, today),
         listCategories(db, { includeArchived: true }),
         listAccountTransactions(db, id),
         isCard ? getCardBillHistory(db, account, today, BILL_HISTORY) : [],
         isCard ? getCurrentCycle(db, account, today) : null,
+        isCard ? listEmis(db, account.id) : [],
       ]);
       return {
         account,
@@ -70,6 +75,8 @@ export default function AccountDetailScreen() {
         transactions,
         bills,
         cycle,
+        emis,
+        today,
       };
     },
     [id],
@@ -92,12 +99,15 @@ export default function AccountDetailScreen() {
     );
   }
 
-  const { account, bills, cycle } = data;
+  const { account, bills, cycle, emis, today } = data;
   const isCard = account.type === 'credit_card';
   const latest = bills[0];
   const remaining = latest ? Math.max(latest.totalDueMinor - latest.paidMinor, 0) : 0;
   const daysToDue = latest ? daysBetween(todayIso(), latest.dueDate) : 0;
-  const owed = outstandingMinor(account);
+  // Running EMIs (added after they started) still owe their unbilled principal on top of the card balance.
+  const owed = outstandingMinor(account) + (isCard && account.statementDay ? runningEmiBalanceMinor(emis, account.statementDay, today) : 0);
+  // The part of what the card owes that is future EMI instalments, not due yet.
+  const inEmis = isCard && account.statementDay ? Math.min(emiOutstandingMinor(emis, account.statementDay, today), owed) : 0;
   const archived = isArchived(account);
   const subtitle = [account.institution, account.last4 ? `•• ${account.last4}` : null].filter(Boolean).join('  ') || accountTypeInfo(account.type).label;
 
@@ -115,6 +125,10 @@ export default function AccountDetailScreen() {
     { icon: 'file-up', label: 'Import', onPress: () => router.push({ pathname: '/import', params: { accountId: account.id } }) },
     { icon: 'pencil', label: 'Edit', onPress: () => router.push({ pathname: '/account-form', params: { id: account.id } }) },
   ];
+  // Cash and wallets drift from reality; counting puts them right.
+  if (account.type === 'cash' || account.type === 'wallet') {
+    actions.splice(2, 0, { icon: 'coins', label: 'Count cash', onPress: () => router.push({ pathname: '/cash-count', params: { accountId: account.id } }) });
+  }
 
   return (
     <Screen edges={[]}>
@@ -141,11 +155,16 @@ export default function AccountDetailScreen() {
           {formatMoney(isCard ? owed : Math.abs(account.balanceMinor), currency)}
           {!isCard && account.balanceMinor < 0 && !hidden ? ' overdrawn' : ''}
         </Text>
+        {inEmis > 0 && (
+          <Text variant="caption" color={t.heroMuted} tabular>
+            {formatMoney(inEmis, currency)} of this is in EMIs, billed monthly
+          </Text>
+        )}
         {isCard && account.creditLimitMinor && (
           <View style={styles.heroLimit}>
             <ProgressBar value={owed / account.creditLimitMinor} color={t.heroText} />
             <Text variant="caption" color={t.heroMuted} tabular>
-              {formatMoney(Math.max(availableCreditMinor(account) ?? 0, 0), currency)} available · limit {formatMoney(account.creditLimitMinor, currency)}
+              {formatMoney(Math.max(account.creditLimitMinor - owed, 0), currency)} available · limit {formatMoney(account.creditLimitMinor, currency)}
             </Text>
           </View>
         )}
@@ -155,7 +174,7 @@ export default function AccountDetailScreen() {
         <View style={[styles.notice, { backgroundColor: t.surfaceAlt }]}>
           <Icon name="archive" size={16} color={t.textMuted} />
           <Text variant="caption" tone="muted" style={styles.flex}>
-            Archived. This account is hidden from lists and pickers but still counts in your net worth.
+            Archived. This account is hidden from lists and pickers but still counts in your totals.
           </Text>
           <Button title="Unarchive" size="md" variant="ghost" onPress={() => unarchive(account)} style={styles.noticeAction} />
         </View>
@@ -243,6 +262,12 @@ export default function AccountDetailScreen() {
             </View>
           </View>
         </Card>
+      )}
+
+      {isCard && <CardRewardsSection accountId={account.id} owedMinor={owed} creditLimitMinor={account.creditLimitMinor} currency={currency} />}
+
+      {isCard && account.statementDay && (
+        <CardEmiSection accountId={account.id} statementDay={account.statementDay} emis={emis} today={today} currency={currency} />
       )}
 
       {isCard && bills.length > 1 && (

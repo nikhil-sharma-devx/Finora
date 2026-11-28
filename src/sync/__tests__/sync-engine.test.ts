@@ -61,6 +61,8 @@ class FakeServer {
     splits: new Map(),
     split_shares: new Map(),
     settlements: new Map(),
+    card_emis: new Map(),
+    card_settings: new Map(),
   };
   private tick = 0;
   /** Runs during an upload, to simulate the user editing while a sync is in flight. */

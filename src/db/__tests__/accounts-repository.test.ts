@@ -104,8 +104,55 @@ describe('credit card bills', () => {
     expect(history.map((b) => [b.statementDate, b.dueDate, b.status])).toEqual([
       ['2026-11-15', '2026-12-05', 'unpaid'], // still owed (carried over), not yet past its due date
       ['2026-10-15', '2026-11-05', 'overdue'],
-      ['2026-09-15', '2026-10-05', 'no_due'],
+      // No 15 Sep bill: its cycle ended before the first transaction, so Finora knows nothing about it.
     ]);
+  });
+
+  it('shows only the current bill for a card just added with what is owed and no transactions', async () => {
+    const db = await makeMigratedDb();
+    const card = await saveAccount(db, {
+      name: 'New card',
+      type: 'credit_card',
+      institution: 'HDFC Bank',
+      last4: '9876',
+      openingBalanceMinor: -1200000, // owes 12,000 today
+      creditLimitMinor: null,
+      statementDay: 15,
+      dueDay: 5,
+      balanceAsOf: TODAY,
+    });
+    const cardAccount = (await listAccounts(db, TODAY)).find((a) => a.id === card)!;
+
+    const history = await getCardBillHistory(db, cardAccount, TODAY, 6);
+    // Regression: this used to add five earlier, made-up bills, each "overdue" with the same 12,000.
+    expect(history.map((b) => [b.statementDate, b.totalDueMinor, b.status])).toEqual([['2026-11-15', 1200000, 'unpaid']]);
+  });
+
+  it('does not call a bill overdue when its due date had passed before the card was added', async () => {
+    const db = await makeMigratedDb();
+    // Bill on the 15th, due on the 20th; the card is added on the 28th with 5,000 owed.
+    const card = await saveAccount(db, {
+      name: 'Late-added card',
+      type: 'credit_card',
+      institution: '',
+      last4: null,
+      openingBalanceMinor: -500000,
+      creditLimitMinor: null,
+      statementDay: 15,
+      dueDay: 20,
+      balanceAsOf: TODAY,
+    });
+    const cardAccount = (await listAccounts(db, TODAY)).find((a) => a.id === card)!;
+    const bill = await getLatestCardBill(db, cardAccount, TODAY);
+    expect(bill).toMatchObject({ statementDate: '2026-11-15', dueDate: '2026-11-20', status: 'unpaid' });
+  });
+
+  it('includes earlier bills once there is data for them (imported transactions or a confirmed amount)', async () => {
+    const { db, card } = await setup();
+    await saveCardStatement(db, card, '2026-08-15', 50000, null); // a bill amount the user entered
+    const cardAccount = (await listAccounts(db, TODAY)).find((a) => a.id === card)!;
+    const dates = (await getCardBillHistory(db, cardAccount, TODAY, 6)).map((b) => b.statementDate);
+    expect(dates).toEqual(['2026-11-15', '2026-10-15', '2026-09-15', '2026-08-15']);
   });
 
   it('counts a payment made from an untracked account', async () => {

@@ -14,6 +14,7 @@ import { addDays, type IsoDate } from '@/domain/dates';
 import type { Account, AccountType, AccountWithBalance, Transaction } from '@/domain/types';
 
 import { emitLocalChange } from './changes';
+import { unbilledEmiPrincipalMinor } from './emi-repository';
 import { TX_COLUMNS, toTransaction, type TransactionRow } from './repository';
 
 interface AccountRow {
@@ -268,8 +269,9 @@ export async function getCardBill(
   const { start } = cycleEndingOn(statementDate, statementDay);
   const paymentWindowEnd = nextStatementDate(statementDate, statementDay);
 
-  const [closingBalance, charges, payments, confirmed] = await Promise.all([
+  const [closingBalance, unbilledEmiMinor, charges, payments, confirmed] = await Promise.all([
     balanceAsOf(db, card, statementDate),
+    unbilledEmiPrincipalMinor(db, card.id, statementDay, statementDate),
     db.getFirstAsync<{ total: number | null }>(
       `SELECT SUM(amount_minor) AS total FROM transactions
        WHERE deleted_at IS NULL AND account_id = ? AND kind IN ('expense', 'transfer') AND occurred_on BETWEEN ? AND ?`,
@@ -286,7 +288,8 @@ export async function getCardBill(
     ),
   ]);
 
-  const computedDueMinor = Math.max(-closingBalance, 0);
+  // EMI instalments this statement has not billed yet are owed, but not due now.
+  const computedDueMinor = Math.max(-closingBalance - unbilledEmiMinor, 0);
   const totalDueMinor = confirmed?.amount_minor ?? computedDueMinor;
   const paidMinor = payments?.total ?? 0;
   return {
@@ -300,8 +303,18 @@ export async function getCardBill(
     minDueMinor: confirmed?.min_due_minor ?? null,
     confirmed: confirmed?.amount_minor !== null && confirmed?.amount_minor !== undefined,
     paidMinor,
-    status: billStatus({ totalDueMinor, paidMinor, dueDate, today }),
+    status: honestStatus(billStatus({ totalDueMinor, paidMinor, dueDate, today }), card, dueDate, confirmed !== null),
   };
+}
+
+/**
+ * A bill whose due date had already passed when the user entered the card's
+ * balance is not known to be overdue: the balance is what they owe today, and
+ * the old bill may well have been paid before Finora knew about the card.
+ * Shown as due (so it can be marked paid) unless the user confirmed that bill.
+ */
+function honestStatus(status: BillStatus, card: Account, dueDate: IsoDate, confirmed: boolean): BillStatus {
+  return status === 'overdue' && !confirmed && card.balanceAsOf !== null && dueDate < card.balanceAsOf ? 'unpaid' : status;
 }
 
 /** The latest generated bill, or null for a card without billing days. */
@@ -310,12 +323,45 @@ export async function getLatestCardBill(db: SQLiteDatabase, card: Account, today
   return getCardBill(db, card, lastStatementDate(today, card.statementDay), today);
 }
 
-/** Most recent bills first. */
+/**
+ * The earliest bill Finora actually knows something about: the one the entered
+ * balance belongs to (the last statement on or before the balance date), the
+ * first one that includes a transaction on the card, or a bill amount the user
+ * confirmed. Earlier cycles have no data, so no bills are invented for them.
+ */
+async function earliestKnownStatementDate(db: SQLiteDatabase, card: Account): Promise<IsoDate | null> {
+  const day = card.statementDay!;
+  const firstOnOrAfter = (date: IsoDate) => {
+    const last = lastStatementDate(date, day);
+    return last === date ? last : nextStatementDate(date, day);
+  };
+  const [firstTx, firstConfirmed] = await Promise.all([
+    db.getFirstAsync<{ d: IsoDate | null }>(
+      `SELECT MIN(occurred_on) AS d FROM transactions WHERE deleted_at IS NULL AND (account_id = ? OR to_account_id = ?)`,
+      [card.id, card.id],
+    ),
+    db.getFirstAsync<{ d: IsoDate | null }>(
+      `SELECT MIN(statement_date) AS d FROM card_statements WHERE deleted_at IS NULL AND account_id = ?`,
+      [card.id],
+    ),
+  ]);
+  const candidates: IsoDate[] = [];
+  // Older accounts have no balance date; their balance then tells nothing about any particular bill.
+  if (card.balanceAsOf) candidates.push(lastStatementDate(card.balanceAsOf, day));
+  if (firstTx?.d) candidates.push(firstOnOrAfter(firstTx.d));
+  if (firstConfirmed?.d) candidates.push(firstConfirmed.d);
+  return candidates.sort()[0] ?? null;
+}
+
+/** Most recent bills first: the latest bill, then only earlier bills Finora has data for (at most `count` in all). */
 export async function getCardBillHistory(db: SQLiteDatabase, card: Account, today: IsoDate, count: number): Promise<CardBill[]> {
   if (!card.statementDay || !card.dueDay) return [];
+  const earliest = await earliestKnownStatementDate(db, card);
   const bills: CardBill[] = [];
   let statementDate = lastStatementDate(today, card.statementDay);
   for (let i = 0; i < count; i++) {
+    // The latest bill is always shown; earlier ones only within the period Finora has data for.
+    if (i > 0 && (earliest === null || statementDate < earliest)) break;
     bills.push(await getCardBill(db, card, statementDate, today));
     statementDate = lastStatementDate(addDays(statementDate, -1), card.statementDay);
   }
