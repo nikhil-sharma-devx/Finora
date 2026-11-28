@@ -18,8 +18,8 @@
 <ul>
 <li>You can use Finora without an account. Your data then stays only on your phone.</li>
 <li>If you sign in, your Finora data is stored in our cloud database so it can sync between your devices.</li>
-<li>Bank statements you import (PDF, CSV or Excel) are read on your phone. The file is never uploaded.</li>
-<li>The camera and microphone are used only when you tap to photograph a receipt or to speak an entry.</li>
+<li>Bank statements you import (PDF, CSV or Excel) are read on your phone. The file is never uploaded; only if you choose AI detection for an unfamiliar layout is a small masked sample sent (see below).</li>
+<li>The microphone is used only when you tap to speak an entry. Finora does not use the camera or your photos.</li>
 <li>Finora has no ads, no analytics or tracking tools, and we never sell your data.</li>
 <li>Finora never asks for your full card or account numbers, CVV, PIN, or bank login.</li>
 </ul>
@@ -27,10 +27,9 @@
 <h2>Information Finora handles</h2>
 <h3>Data you enter</h3>
 <p>Transactions (amount, date, category, note), accounts you add (name, type, bank or card issuer, optionally the <strong>last four digits only</strong>, balances, credit limit, bill and due dates), card bill amounts, budgets, recurring payments, savings goals, loans, quick-add templates and your settings.</p>
-<p><strong>Receipt photos</strong> you choose to attach to a transaction (taken with the camera or picked from your photos). Finora stores a reduced-size copy.</p>
 <p><strong>People you split bills with</strong>: the names you type in, and what was split and settled with them. Finora never contacts these people and does not read your contacts.</p>
 <p><strong>Without an account</strong> this data is stored only in the app's private storage on your phone. We cannot see it.</p>
-<p><strong>With an account</strong> it is also stored in our cloud database (provided by Supabase) so it can be backed up and synced to your other devices. Receipt photos are stored in a private storage folder for your account. All of it is linked to your account and protected so that only you can access it.</p>
+<p><strong>With an account</strong> it is also stored in our cloud database (provided by Supabase) so it can be backed up and synced to your other devices. All of it is linked to your account and protected so that only you can access it.</p>
 <p><strong>Backup files</strong> you create in the app are saved wherever you choose (for example your own Google Drive). We do not receive them. They are not encrypted, so keep them somewhere private.</p>
 
 <h3>Account information</h3>
@@ -43,6 +42,9 @@
 <h3>Voice entry and questions (optional)</h3>
 <p>If you are signed in and use voice entry or ask Finora a question, the recorded clip or the question's text is sent through our server to the Google Gemini API, together with the <strong>names</strong> of your categories and accounts (with each account's type, such as "credit card"), today's date and your currency, so it can match them. Gemini turns a clip into draft transactions that you review before anything is saved, and turns a question into a search that Finora then runs on your phone. Your saved transactions, balances and card numbers are not sent. Only what you say or type, which may include an amount, is sent. Clips and questions are not stored or logged by Finora, and a voice clip is deleted from your phone right after it is sent. Without an account, questions are answered on your phone only and voice entry is not available. Google processes them under the <a href="https://ai.google.dev/gemini-api/terms">Gemini API terms</a>.</p>
 
+<h3>Your own Gemini API key (optional)</h3>
+<p>If you are signed in, you can add your own Google Gemini API key in <em>Settings → AI</em>. Finora checks it once with Google, then stores it <strong>encrypted</strong> on our server (in Supabase Vault). It is used only for your own voice entries, questions and statement detection, never shown back to you except for its last four characters, and never logged. If your key stops working or runs out of quota, Finora uses its own key for that request and shows the key's status in Settings. Removing the key in Settings, or deleting your account, permanently deletes it from our server. Requests made with your key are billed by Google to your Google account under the <a href="https://ai.google.dev/gemini-api/terms">Gemini API terms</a>.</p>
+
 <h3>Notifications</h3>
 <p>Budget alerts, bill reminders and credit card due-date reminders are created on your phone and are not sent through any server.</p>
 
@@ -50,12 +52,12 @@
 <p>If you are signed in and turn on the daily summary, Finora sends it from our server so it arrives even when the app is closed. To do this we store, for each phone where you turned it on: a push notification token, a random identifier for that installation, the phone's platform (Android or iPhone), your time zone, the time you chose, your currency, whether to hide amounts, and the date the last summary was sent. Each day our server reads today's and this month's synced spending and your overall monthly budget to write the summary. The notification is delivered through Expo's push service and Google Firebase Cloud Messaging (Apple's push service on iPhone). It includes amounts unless you have chosen to hide amounts in Finora's privacy settings, in which case it shows counts only. Turning the summary off, signing out, or deleting your account removes the stored token and settings. Without an account, the summary is created on your phone instead.</p>
 
 <h3>What Finora does not collect</h3>
-<p>Finora does not read your SMS, notifications, contacts or location, does not access your bank accounts, only records audio while you are adding a transaction by voice (up to 60 seconds), and contains no advertising or analytics SDKs.</p>
+<p>Finora does not read your SMS, notifications, contacts, photos or location, does not use the camera, does not access your bank accounts, only records audio while you are adding a transaction by voice (up to 60 seconds), and contains no advertising or analytics SDKs.</p>
 
 <h2>How information is used and shared</h2>
 <p>Your information is used only to provide Finora's features: storing and syncing your data, signing you in, and sending sign-in emails. We do not sell or rent it, and we do not use it for advertising. It is processed by these service providers on our behalf:</p>
 <ul>
-<li><strong>Supabase</strong>: cloud database, receipt photo storage, authentication and server functions (only if you sign in).</li>
+<li><strong>Supabase</strong>: cloud database, authentication and server functions (only if you sign in).</li>
 <li><strong>Google</strong>: Google sign-in (if you choose it), the Gemini API for optional AI statement detection, voice entry and questions, Firebase Cloud Messaging for delivering the optional daily summary, and Gmail for sending sign-in emails.</li>
 <li><strong>Expo</strong>: push notification delivery for the optional daily summary.</li>
 </ul>
@@ -66,7 +68,8 @@
 
 <h2>Keeping and deleting your data</h2>
 <p>Data on your phone stays until you delete it, sign out, or uninstall the app. Cloud data is kept while your account exists.</p>
-<p>You can permanently delete your account and all of its cloud data, including receipt photos, at any time in the app (<em>Settings → Manage account → Delete my account</em>), or by following the steps on our <a href="delete-account.html">account deletion page</a>. Deleted data is removed from our active database immediately and may remain in encrypted backups for a limited period before it is overwritten.</p>
+<p>If you sign out while offline, changes that had not yet reached the cloud are kept in the app's private storage on that phone, hidden from anyone using the app, and uploaded to your account the next time the app is online. They are deleted from the phone once uploaded, or after 30 days if they could not be.</p>
+<p>You can permanently delete your account and all of its cloud data at any time in the app (<em>Settings → Manage account → Delete my account</em>), or by following the steps on our <a href="delete-account.html">account deletion page</a>. Deleted data is removed from our active database immediately and may remain in encrypted backups for a limited period before it is overwritten.</p>
 
 <h2>Children</h2>
 <p>Finora is intended for adults and is not directed at children under 13. We do not knowingly collect information from children.</p>

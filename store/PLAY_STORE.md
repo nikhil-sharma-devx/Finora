@@ -83,9 +83,9 @@ YOUR DATA, YOUR CONTROL
 | Personal info → Email address | Yes | No | Optional (only with an account) | Account management |
 | Personal info → User IDs | Yes | No | Optional | Account management |
 | Financial info → Purchase history / Other financial info (transactions, account names, last 4 digits, balances, card bills, budgets, loans, goals) | Yes | No | Optional (cloud sync) | App functionality |
-| Photos and videos → Photos (receipt photos attached to transactions) | Yes | No | Optional (only when attached, synced when signed in) | App functionality |
 | Audio → Voice or sound recordings (voice entry clips) | Yes, **processed ephemerally** (sent to Gemini via our server, not stored) | No | Optional | App functionality |
 | App activity → Other user-generated content (questions typed to the assistant; names of people you split bills with) | Yes (questions processed ephemerally; names synced when signed in) | No | Optional | App functionality |
+| Personal info → Other info (the user's own Gemini API key, if they add one; validated with Google, stored encrypted in Supabase Vault, used only for their AI requests, deleted on removal or account deletion; only its last 4 characters are readable by the app) | Yes | No | Optional | App functionality |
 | Device or other IDs (push notification token and a random per-install ID, for the daily summary) | Yes | No | Optional (only when the signed-in user turns on the daily summary) | App functionality |
 
 Push notes: the time zone and chosen summary time are stored with the device ID (not location). The summary's text is delivered via Expo's push service and Firebase Cloud Messaging, which act as **service providers** (not "sharing" under Play's definition). Tokens are deleted on turning the summary off, on sign-out, and on account deletion.
@@ -93,9 +93,9 @@ Push notes: the time zone and chosen summary time are stored with the device ID 
 
 "Shared" means given to a third party for its own use. Supabase and Google process data **on Finora's behalf** as service providers, which Play does not count as sharing.
 
-No location, contacts, SMS, call logs, device IDs, analytics or crash data are collected. The camera and microphone are used only on a direct tap (receipt photo, voice entry).
+No location, contacts, SMS, call logs, photos, analytics or crash data are collected. The camera is not used; the microphone is used only on a direct tap (voice entry).
 
-**Permissions to expect in the review:** camera (receipt photos), microphone (voice entry), notifications (reminders), biometrics (app lock), internet. Storage, exact-alarm and overlay permissions are explicitly removed.
+**Permissions to expect in the review:** microphone (voice entry), notifications (reminders), biometrics (app lock), internet. Storage, exact-alarm and overlay permissions are explicitly removed.
 
 ## Release checklist
 
