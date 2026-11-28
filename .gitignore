@@ -41,3 +41,19 @@ example
 # generated native folders
 /ios
 /android
+
+# Supabase
+supabase/.temp/
+supabase/.branches/
+supabase/functions/.env*
+!supabase/functions/.env.example
+
+# Downloaded build outputs
+release/
+
+# Firebase service-account keys (FCM V1 push). Secret: never commit.
+*-firebase-adminsdk-*.json
+
+
+# IDE
+.idea/
