@@ -1,7 +1,7 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccountSelect, CategoryPicker } from '@/components/finance';
@@ -25,21 +25,21 @@ import { currencySymbol, minorToPlain, parseAmountToMinor } from '@/domain/money
 import type { Account, Category, TxKind } from '@/domain/types';
 import { useAiGate } from '@/features/ask/ai-gate';
 import { buildAssistantContext } from '@/features/ask/assistant-context';
-import { useAuth } from '@/features/auth/auth-context';
 import { checkBudgetAlerts } from '@/features/budgets/budget-alerts';
-import { NO_RECEIPT, ReceiptField, type ReceiptValue } from '@/features/receipts/receipt-field';
-import { attachReceipt, removeReceipt } from '@/features/receipts/receipts';
+import { confirmCapture } from '@/features/capture/captures-repository';
 import { maybeAskForReview } from '@/features/review/ask-for-review';
 import { useSettings } from '@/features/settings/settings-context';
 import { SaveTemplateSheet } from '@/features/templates/save-template-sheet';
+import { QuickLineInput } from '@/features/templates/quick-line-input';
 import { TemplateStrip } from '@/features/templates/template-strip';
-import { useQuickLog } from '@/features/templates/use-quick-log';
 import { decodeDrafts, type TxDraft } from '@/features/voice/drafts';
 import { VoiceButton } from '@/features/voice/voice-button';
 import { VoiceSheet } from '@/features/voice/voice-sheet';
+import { KeyboardView } from '@/ui/keyboard-view';
+import { useDiscardGuard } from '@/ui/use-discard-guard';
 import { DateField } from '@/ui/date-field';
 import { Icon } from '@/ui/icon';
-import { Button, Segmented, Skeleton, Text, TextField } from '@/ui/primitives';
+import { Button, Card, ListRow, Segmented, Skeleton, Text, TextField } from '@/ui/primitives';
 import { radius, space, useTheme } from '@/ui/theme';
 import { useToast } from '@/ui/toast';
 
@@ -59,6 +59,12 @@ export default function TransactionEditorScreen() {
     drafts?: string;
     /** "1" opens voice entry straight away (e.g. from a mic button elsewhere). */
     voice?: string;
+    /** "1" starts with "Bought on EMI" on (from "Can I afford it?"). */
+    emi?: string;
+    /** A category chosen elsewhere (e.g. in "Can I afford it?"). */
+    categoryId?: string;
+    /** A captured payment being confirmed: marked added once this form is saved. */
+    captureId?: string;
   }>();
   const id = params.id;
   const db = useSQLiteContext();
@@ -66,7 +72,6 @@ export default function TransactionEditorScreen() {
   const toast = useToast();
   const insets = useSafeAreaInsets();
   const { currency } = useSettings();
-  const quickLog = useQuickLog();
   const gate = useAiGate();
 
   const [categories, setCategories] = useState<Category[]>([]);
@@ -75,25 +80,36 @@ export default function TransactionEditorScreen() {
   const [saving, setSaving] = useState(false);
   const [kind, setKind] = useState<TxKind>(params.kind ?? 'expense');
   const [amountText, setAmountText] = useState(params.amount ?? '');
-  const [categoryId, setCategoryId] = useState<string | null>(OTHER_EXPENSE_ID);
+  const [categoryId, setCategoryId] = useState<string | null>(params.categoryId ?? OTHER_EXPENSE_ID);
   const [accountId, setAccountId] = useState<string | null>(params.accountId ?? null);
   const [toAccountId, setToAccountId] = useState<string | null>(params.toAccountId ?? null);
   const [occurredOn, setOccurredOn] = useState(todayIso);
   const [note, setNote] = useState(params.note ?? '');
-  const [receipt, setReceipt] = useState<ReceiptValue>(NO_RECEIPT);
-  const { user } = useAuth();
+  /** A new card purchase bought on EMI: after saving, the EMI is set up next. */
+  const [onEmi, setOnEmi] = useState(params.emi === '1');
   const [touched, setTouched] = useState(false);
   /** True once the user picks a category themselves; then it's remembered for this merchant. */
-  const [categoryChosen, setCategoryChosen] = useState(false);
+  const [categoryChosen, setCategoryChosen] = useState(params.categoryId !== undefined);
   const [learned, setLearned] = useState<Map<string, string>>(new Map());
   /** Drafts still to review; the first one is in the form. */
   const [queue, setQueue] = useState<TxDraft[]>([]);
   const [queueTotal, setQueueTotal] = useState(0);
   /** What voice entry heard, shown above the form it filled. */
   const [heard, setHeard] = useState<string | null>(null);
+  /** Whether the drafts being reviewed were typed (one line) rather than spoken. */
+  const [typed, setTyped] = useState(false);
   const [defaultAccountId, setDefaultAccountId] = useState<string | null>(null);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
+  // A new entry with something typed (or a photo) is not thrown away by an accidental back press.
+  const hasUnsavedInput =
+    !id && !saving && (amountText.trim() !== (params.amount ?? '') || note.trim() !== (params.note ?? '').trim());
+  const allowLeave = useDiscardGuard(hasUnsavedInput);
+  /** Closes the form on purpose (after saving), past the discard guard. */
+  function close() {
+    allowLeave();
+    router.back();
+  }
 
   /** Puts a draft into the form. Unknown categories fall back to a learned or suggested one. */
   function applyDraft(d: TxDraft, ctx: { categories: readonly Category[]; rules: Map<string, string>; fallbackAccountId: string | null }) {
@@ -134,7 +150,6 @@ export default function TransactionEditorScreen() {
       setCategories(all);
       setAccounts(allAccounts);
       if (existing) {
-        setReceipt({ ...NO_RECEIPT, existing: existing.receipt });
         setKind(existing.kind);
         setAmountText(minorToPlain(existing.amountMinor));
         setCategoryId(existing.categoryId);
@@ -219,6 +234,7 @@ export default function TransactionEditorScreen() {
     setQueue(drafts);
     setQueueTotal(drafts.length);
     setHeard(heardText || null);
+    setTyped(false);
     applyDraft(drafts[0], { categories, rules: learned, fallbackAccountId: defaultAccountId });
   }
 
@@ -227,7 +243,7 @@ export default function TransactionEditorScreen() {
     const rest = queue.slice(1);
     if (rest.length === 0) {
       if (message) toast({ message });
-      router.back();
+      close();
       return;
     }
     setQueue(rest);
@@ -235,15 +251,15 @@ export default function TransactionEditorScreen() {
     if (message) toast({ message: `${message} · ${rest.length} more to review` });
   }
 
-  async function pickTemplate(template: Template) {
-    if (template.amountMinor !== null) {
-      if (await quickLog(template)) router.back();
-      return;
-    }
+  /**
+   * Fills the form from a template without saving: the amount or how it was paid often differs (auto fare
+   * by cash today, UPI tomorrow), so the user checks it and taps Save.
+   */
+  function pickTemplate(template: Template) {
     applyDraft(
       {
         kind: template.kind,
-        amountMinor: null,
+        amountMinor: template.amountMinor,
         categoryId: template.categoryId,
         accountId: template.accountId,
         toAccountId: template.toAccountId,
@@ -252,7 +268,10 @@ export default function TransactionEditorScreen() {
       },
       { categories, rules: learned, fallbackAccountId: accountId ?? defaultAccountId },
     );
-    toast({ message: `Enter the amount for ${template.name}`, tone: 'info' });
+    toast({
+      message: template.amountMinor === null ? `Enter the amount for ${template.name}` : 'Filled in. Check the amount and how you paid, then Save.',
+      tone: 'info',
+    });
   }
 
   async function save() {
@@ -272,9 +291,7 @@ export default function TransactionEditorScreen() {
       let savedId = id;
       if (id) await updateTransaction(db, id, input);
       else savedId = await createTransaction(db, input);
-      if (receipt.pendingUri) await attachReceipt(db, savedId!, receipt.pendingUri);
-      else if (receipt.removed && receipt.existing) await removeReceipt(db, savedId!, receipt.existing, user?.id ?? null);
-      setReceipt(NO_RECEIPT);
+      if (!id && params.captureId && savedId) await confirmCapture(db, params.captureId, savedId, input.categoryId, kind);
       if (kind !== 'transfer' && accountId) await setSetting(db, LAST_ACCOUNT_KEY, accountId);
       if (kind !== 'transfer' && categoryChosen && categoryId && note.trim()) await learnCategory(db, note, kind, categoryId);
       if (kind === 'expense') await checkBudgetAlerts(db, currency);
@@ -285,7 +302,13 @@ export default function TransactionEditorScreen() {
         return;
       }
       toast({ message });
-      router.back();
+      if (emiAvailable && onEmi && !id && savedId) {
+        // Straight on to the instalments, with the purchase filled in.
+        allowLeave();
+        router.replace({ pathname: '/emi-form', params: { txId: savedId } });
+        return;
+      }
+      close();
       if (!id) void maybeAskForReview(db);
     } catch (e) {
       setSaving(false);
@@ -297,7 +320,7 @@ export default function TransactionEditorScreen() {
     if (!id) return;
     await deleteTransaction(db, id);
     toast({ message: 'Transaction deleted', action: { label: 'Undo', onPress: () => void restoreTransaction(db, id) } });
-    router.back();
+    close();
   }
 
   if (loading) {
@@ -315,13 +338,15 @@ export default function TransactionEditorScreen() {
   const title = id ? 'Edit transaction' : reviewing ? `Review ${reviewIndex} of ${queueTotal}` : `New ${KIND_LABEL[kind].toLowerCase()}`;
   const selectedCategory = categories.find((c) => c.id === categoryId);
   const selectedAccount = accounts.find((a) => a.id === accountId);
+  // Card purchases can be paid in EMIs (the card needs its bill date to schedule them).
+  const emiAvailable = kind === 'expense' && selectedAccount?.type === 'credit_card' && selectedAccount.statementDay !== null;
   const templateSummary =
     kind === 'transfer'
       ? 'Transfer between accounts'
       : [selectedCategory?.name, selectedAccount ? accountLabel(selectedAccount) : null].filter(Boolean).join(' · ');
 
   return (
-    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: t.background }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardView style={[styles.flex, { backgroundColor: t.background }]}>
       <Stack.Screen
         options={{
           title,
@@ -329,13 +354,21 @@ export default function TransactionEditorScreen() {
         }}
       />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {!id && queueTotal === 0 && <TemplateStrip onPick={(template) => void pickTemplate(template)} />}
+        {!id && queueTotal === 0 && <TemplateStrip onPick={pickTemplate} />}
+        {!id && queueTotal === 0 && (
+          <QuickLineInput
+            onDrafts={(drafts, text) => {
+              receiveDrafts(drafts, text);
+              setTyped(true);
+            }}
+          />
+        )}
 
         {heard && queue.length > 0 && (
           <View style={[styles.heard, { backgroundColor: t.primarySoft }]}>
             <Icon name="sparkles" size={16} color={t.primary} />
             <Text variant="caption" color={t.primary} style={styles.flex} numberOfLines={3}>
-              Heard “{heard}”. Check the details, then save.
+              {typed ? `From “${heard}”` : `Heard “${heard}”`}. Check the details, then save.
             </Text>
           </View>
         )}
@@ -387,6 +420,37 @@ export default function TransactionEditorScreen() {
           </>
         )}
 
+        {emiAvailable && !reviewing && (
+          <Card>
+            {id ? (
+              <ListRow
+                title="EMI"
+                subtitle="Pay this purchase in monthly instalments, or see its EMI"
+                chevron
+                onPress={() => {
+                  allowLeave();
+                  router.push({ pathname: '/emi-form', params: { txId: id } });
+                }}
+              />
+            ) : (
+              <ListRow
+                title="Bought on EMI"
+                subtitle={onEmi ? 'You will set up the instalments next' : 'Paid in monthly instalments on this card'}
+                onPress={() => setOnEmi(!onEmi)}
+                right={
+                  <Switch
+                    value={onEmi}
+                    onValueChange={setOnEmi}
+                    trackColor={{ true: t.primary, false: t.borderStrong }}
+                    thumbColor="#FFFFFF"
+                    accessibilityLabel="Bought on EMI"
+                  />
+                }
+              />
+            )}
+          </Card>
+        )}
+
         <DateField label="Date" value={occurredOn} onChange={setOccurredOn} />
 
         <TextField
@@ -397,7 +461,6 @@ export default function TransactionEditorScreen() {
           maxLength={200}
         />
 
-        {kind !== 'transfer' && <ReceiptField value={receipt} onChange={setReceipt} />}
 
         {!reviewing && (
           <Button title="Save as template" icon="zap" variant="ghost" size="md" onPress={() => setTemplateOpen(true)} style={styles.templateButton} />
@@ -407,7 +470,7 @@ export default function TransactionEditorScreen() {
       <View style={[styles.footer, { paddingBottom: insets.bottom + space.md, borderColor: t.border, backgroundColor: t.background }]}>
         {id && <Button title="Delete" icon="trash-2" variant="danger" onPress={remove} style={styles.sideButton} />}
         {!id && queue.length > 1 && <Button title="Skip" variant="secondary" onPress={() => advance(null)} style={styles.sideButton} />}
-        <Button title={id ? 'Save' : `Add ${KIND_LABEL[kind].toLowerCase()}`} onPress={save} disabled={!canSave && touched} loading={saving} style={styles.flex} />
+        <Button title={id ? 'Save' : emiAvailable && onEmi ? 'Next: EMI details' : `Add ${KIND_LABEL[kind].toLowerCase()}`} onPress={save} disabled={!canSave && touched} loading={saving} style={styles.flex} />
       </View>
 
       <VoiceSheet visible={voiceOpen} context={assistantContext} onClose={() => setVoiceOpen(false)} onDrafts={receiveDrafts} />
@@ -426,7 +489,7 @@ export default function TransactionEditorScreen() {
         summary={templateSummary}
       />
       {gate.element}
-    </KeyboardAvoidingView>
+    </KeyboardView>
   );
 }
 

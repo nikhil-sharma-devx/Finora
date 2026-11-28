@@ -1,7 +1,7 @@
 /**
- * One-tap template chips shown at the top of a new transaction. A template
- * with an amount is logged immediately (with Undo); one without an amount
- * fills the form so the user only types the amount.
+ * Template chips shown at the top of a new transaction. Tapping one fills the
+ * form (amount, category, note and account if the template has them) without
+ * saving, so the user can change the amount or how they paid, then Save.
  */
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
@@ -51,8 +51,8 @@ export function TemplateStrip({ onPick }: { onPick: (template: Template) => void
             <Pressable
               key={template.id}
               accessibilityRole="button"
-              accessibilityLabel={amount ? `Add ${template.name}, ${amount}` : `Fill in ${template.name}`}
-              accessibilityHint={amount ? 'Adds it right away for today' : 'Fills the form; enter the amount'}
+              accessibilityLabel={amount ? `Fill in ${template.name}, ${amount}` : `Fill in ${template.name}`}
+              accessibilityHint="Fills the form; check it and tap Save"
               onPress={() => {
                 Haptics.selectionAsync().catch(() => {});
                 onPick(template);

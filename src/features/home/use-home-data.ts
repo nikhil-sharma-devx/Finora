@@ -1,10 +1,10 @@
 import { getLatestCardBill, listAccounts, type CardBill } from '@/db/accounts-repository';
 import { getCategoryBuckets } from '@/db/insights-repository';
-import { listLoans, listRecurring, upcomingOccurrences, type UpcomingItem } from '@/db/planning-repository';
+import { listLoans, listRecurring, loanInstalmentAmounts, upcomingOccurrences, type UpcomingItem } from '@/db/planning-repository';
 import { getMonthSummary, listCategories, listTransactions, type MonthSummary } from '@/db/repository';
 import { isCreditCard } from '@/domain/accounts';
 import { bucketSplit, type BucketSplit } from '@/domain/buckets';
-import { addDays, currentMonth, monthRange, shiftMonth, todayIso, type MonthKey } from '@/domain/dates';
+import { addDays, currentPeriod, periodRange, shiftMonth, todayIso, type MonthKey } from '@/domain/dates';
 import { buildInsights, countNoSpendDays, monthEndForecast, type Insight } from '@/domain/insights';
 import type { AccountWithBalance, Category, Transaction } from '@/domain/types';
 import { useLiveQuery } from '@/lib/use-live-query';
@@ -35,11 +35,11 @@ export function useHomeData(month: MonthKey) {
   return useLiveQuery<HomeData>(
     async (db) => {
       const today = todayIso();
-      const isCurrent = month === currentMonth();
+      const isCurrent = month === currentPeriod();
       const [loans, summary, monthTx, categories, accounts, rules, bucketOverrides, ...history] = await Promise.all([
         listLoans(db, today),
         getMonthSummary(db, month),
-        listTransactions(db, monthRange(month)),
+        listTransactions(db, periodRange(month)),
         listCategories(db, { includeArchived: true }),
         listAccounts(db, today),
         listRecurring(db),
@@ -52,7 +52,7 @@ export function useHomeData(month: MonthKey) {
         .filter((b): b is { card: AccountWithBalance; bill: CardBill } => b.bill !== null && ['unpaid', 'partially_paid', 'overdue'].includes(b.bill.status))
         .sort((a, b) => a.bill.dueDate.localeCompare(b.bill.dueDate));
 
-      const { start, end } = monthRange(month);
+      const { start, end } = periodRange(month);
       const dayOfMonth = isCurrent ? Number(today.slice(8)) : Number(end.slice(8));
       const insights = buildInsights({
         thisMonth: summary.byCategory,
@@ -64,13 +64,15 @@ export function useHomeData(month: MonthKey) {
         noSpendDays: countNoSpendDays(monthTx.filter((t) => t.kind === 'expense').map((t) => t.occurredOn), start, isCurrent ? today : end),
       });
 
+      // Loan reminders follow any instalment amounts the user changed.
+      const amountFor = await loanInstalmentAmounts(db, today);
       let forecastMinor: number | null = null;
       if (isCurrent && accounts.some((a) => !isCreditCard(a))) {
-        const remaining = upcomingOccurrences(rules, today, end).filter((u) => u.date > today);
+        const remaining = upcomingOccurrences(rules, today, end, amountFor).filter((u) => u.date > today);
         forecastMinor = monthEndForecast({
           liquidMinor: accounts.filter((a) => !isCreditCard(a)).reduce((s, a) => s + a.balanceMinor, 0),
-          upcomingIncomeMinor: remaining.filter((u) => u.rule.kind === 'income').reduce((s, u) => s + u.rule.amountMinor, 0),
-          upcomingSpendMinor: remaining.filter((u) => u.rule.kind === 'expense').reduce((s, u) => s + u.rule.amountMinor, 0),
+          upcomingIncomeMinor: remaining.filter((u) => u.rule.kind === 'income').reduce((s, u) => s + u.amountMinor, 0),
+          upcomingSpendMinor: remaining.filter((u) => u.rule.kind === 'expense').reduce((s, u) => s + u.amountMinor, 0),
           cardDuesMinor: billsToPay.filter((b) => b.bill.dueDate <= end).reduce((s, b) => s + Math.max(b.bill.totalDueMinor - b.bill.paidMinor, 0), 0),
         });
       }
@@ -84,7 +86,12 @@ export function useHomeData(month: MonthKey) {
         accountsById: new Map(accounts.map((a) => [a.id, a])),
         loanDebtMinor: loans.reduce((s, l) => s + l.status.outstandingPrincipalMinor, 0),
         billsToPay,
-        upcoming: isCurrent ? upcomingOccurrences(rules.filter((r) => r.mode === 'remind'), today, addDays(today, 7)) : [],
+        // A daily item shows once (its next day), not seven times.
+        upcoming: isCurrent
+          ? upcomingOccurrences(rules.filter((r) => r.mode === 'remind'), today, addDays(today, 7), amountFor).filter(
+              (item, i, all) => item.rule.frequency !== 'daily' || all.findIndex((other) => other.rule.id === item.rule.id) === i,
+            )
+          : [],
         insights: isCurrent ? insights : insights.filter((i) => i.kind !== 'pace'),
         forecastMinor,
         buckets: bucketSplit(summary.byCategory, summary.incomeMinor, bucketOverrides),

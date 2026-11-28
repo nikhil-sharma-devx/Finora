@@ -89,7 +89,7 @@ function SaveTemplateForm({
             {draft.amountMinor === null
               ? 'Enter an amount in the form first to include it.'
               : withAmount
-                ? `One tap adds ${compactMoney(money(draft.amountMinor, currency))} right away.`
+                ? `Tapping it fills in ${compactMoney(money(draft.amountMinor, currency))}; you can change it before saving.`
                 : 'You’ll type the amount each time.'}
           </Text>
         </View>

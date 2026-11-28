@@ -10,6 +10,7 @@ import { formatDay, todayIso } from '@/domain/dates';
 import { currencySymbol, minorToPlain, parseAmountToMinor } from '@/domain/money';
 import { useFormatMoney } from '@/features/privacy/privacy';
 import { useSettings } from '@/features/settings/settings-context';
+import { UdhaarReminderButton } from '@/features/splits/udhaar-reminder';
 import { useLiveQuery } from '@/lib/use-live-query';
 import { DateField } from '@/ui/date-field';
 import { Button, Card, Divider, EmptyState, IconButton, ListRow, Screen, SectionHeader, Skeleton, Text, TextField } from '@/ui/primitives';
@@ -113,6 +114,7 @@ export default function PersonScreen() {
         <Button title="Split a bill" icon="plus" variant="secondary" onPress={() => router.push({ pathname: '/split-form', params: { personId: person.id } })} style={styles.flex} />
         <Button title="Settle up" icon="circle-check" onPress={openSettle} disabled={person.balanceMinor === 0} style={styles.flex} />
       </View>
+      {owesYou && <UdhaarReminderButton personName={person.name} amountMinor={person.balanceMinor} currency={currency} />}
 
       <SectionHeader title="History" />
       <Card padded={false} style={styles.list}>

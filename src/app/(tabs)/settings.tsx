@@ -10,6 +10,8 @@ import { Alert, Platform, Pressable, StyleSheet, Switch, View } from 'react-nati
 import { ACCOUNT_DELETION_URL, PRIVACY_POLICY_URL, SUPPORT_EMAIL } from '@/constants/links';
 import { countPendingChanges, getSetting, setSetting } from '@/db/repository';
 import { SUPPORTED_CURRENCIES, type CurrencyCode } from '@/domain/money';
+import { describeAiKey, useAiKey } from '@/features/ai-key/ai-key';
+import { AiKeySheet } from '@/features/ai-key/ai-key-sheet';
 import { useAuth } from '@/features/auth/auth-context';
 import {
   DAILY_DIGEST_KEY,
@@ -27,7 +29,11 @@ import { BILLING_ENABLED, useIsPro } from '@/features/pro/use-is-pro';
 import { requestPushDigestRefresh } from '@/features/push/push-registration';
 import { usePushDigestStatus } from '@/features/push/use-push-digest';
 import { rescheduleRecurringReminders, WEEKLY_SUMMARY_KEY } from '@/features/reminders/recurring-reminders';
-import { useSettings } from '@/features/settings/settings-context';
+import { CaptureSettingsRow } from '@/features/capture/capture-settings-row';
+import { useDisplayName } from '@/features/profile/profile-store';
+import { SmartNotificationSettings } from '@/features/settings/smart-notifications-settings';
+import { APP_LOCK_AFTER_OPTIONS, useSettings } from '@/features/settings/settings-context';
+import { PERIOD_START_DAYS } from '@/domain/dates';
 import { ACCENT_OPTIONS, accentLabel, canUseDynamicAccent, resolveAccent, type AccentColors } from '@/features/theme/accents';
 import type { AccentId, AppearanceMode } from '@/features/theme/theme-preference';
 import { useColorScheme } from '@/hooks/use-color-scheme';
@@ -37,6 +43,7 @@ import { Button, Card, Chip, Divider, IconBadge, ListRow, Screen, ScreenHeader, 
 import { Sheet } from '@/ui/sheet';
 import { radius, space, useTheme } from '@/ui/theme';
 import { useToast } from '@/ui/toast';
+import { withAppLockPaused } from '@/features/lock/lock-pause';
 
 const CURRENCY_NAMES: Record<CurrencyCode, string> = {
   INR: 'Indian rupee (₹)',
@@ -99,6 +106,8 @@ function SwitchRow({
       left={icon}
       title={title}
       subtitle={subtitle}
+      // The whole row toggles, as in Android's own settings; the switch alone is a small target.
+      onPress={() => onChange(!value)}
       right={
         <Switch
           value={value}
@@ -157,6 +166,12 @@ function toTimeDate({ hour, minute }: DigestTime): Date {
   return d;
 }
 
+/** 1 -> "1st", 22 -> "22nd". */
+function ordinal(n: number): string {
+  const suffix = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th';
+  return `${n}${suffix}`;
+}
+
 // ---------------------------------------------------------------- screen
 
 export default function SettingsScreen() {
@@ -164,7 +179,25 @@ export default function SettingsScreen() {
   const t = useTheme();
   const toast = useToast();
   const isPro = useIsPro();
-  const { currency, setCurrency, appLock, setAppLock, appearance, setAppearance, accent, setAccent } = useSettings();
+  const {
+    currency,
+    setCurrency,
+    appLock,
+    setAppLock,
+    appLockAfterMs,
+    setAppLockAfter,
+    hideInRecents,
+    setHideInRecents,
+    monthStartDay,
+    setMonthStartDay,
+    appearance,
+    setAppearance,
+    accent,
+    setAccent,
+  } = useSettings();
+  const [lockAfterOpen, setLockAfterOpen] = useState(false);
+  const profileName = useDisplayName();
+  const [monthStartOpen, setMonthStartOpen] = useState(false);
   const privacy = usePrivacy();
   const scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const { user, signOut } = useAuth();
@@ -173,12 +206,15 @@ export default function SettingsScreen() {
   const [themeOpen, setThemeOpen] = useState(false);
   const [digestTimeOpen, setDigestTimeOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [weekly, setWeekly] = useState(true);
   const [digest, setDigest] = useState(false);
   const [digestTime, setDigestTime] = useState<DigestTime>(DEFAULT_DIGEST_TIME);
   const [digestRefresh, setDigestRefresh] = useState<BackgroundRefresh | null>(null);
   const digestDelivery = usePushDigestStatus();
   const dynamicAvailable = canUseDynamicAccent();
+  const aiKey = useAiKey(user?.id ?? null);
+  const [aiKeyOpen, setAiKeyOpen] = useState(false);
 
   useEffect(() => {
     getSetting(db, WEEKLY_SUMMARY_KEY).then((v) => setWeekly(v !== '0'));
@@ -243,6 +279,10 @@ export default function SettingsScreen() {
         return;
       }
       if (!(await authenticate('Confirm to turn on app lock'))) return;
+    } else if ((await canUseAppLock()) && !(await authenticate('Confirm to turn off app lock'))) {
+      // Turning the lock off needs the same proof as unlocking, or anyone holding the unlocked phone could remove it.
+      // (If the phone no longer has any screen lock there is nothing to check against; removing it needed the PIN.)
+      return;
     }
     await setAppLock(next);
     toast({ message: next ? 'App lock is on' : 'App lock is off' });
@@ -261,12 +301,30 @@ export default function SettingsScreen() {
   }
 
   async function confirmSignOut() {
-    const pending = await countPendingChanges(db);
+    // Back up first: changes made offline are uploaded now if the phone is online again.
+    setSigningOut(true);
+    let online = false;
+    let pending = 0;
+    try {
+      // A weak signal can stall the upload; after 15 s treat it as offline.
+      online = await Promise.race([sync.syncAndWait(), new Promise<boolean>((r) => setTimeout(() => r(false), 15_000))]);
+      pending = await countPendingChanges(db);
+    } finally {
+      setSigningOut(false);
+    }
+    if (pending === 0) {
+      Alert.alert('Sign out?', 'Everything is backed up to your account. It is removed from this phone; sign in again to get it back.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Sign out', style: 'destructive', onPress: () => void signOut() },
+      ]);
+      return;
+    }
+    const changes = `${pending} change${pending === 1 ? '' : 's'}`;
     Alert.alert(
       'Sign out?',
-      pending > 0
-        ? `${pending} change${pending === 1 ? ' has' : 's have'} not been backed up yet and will be lost. Your data will be removed from this phone.`
-        : 'Your data stays safe in your account and is removed from this phone. Sign in again to get it back.',
+      `${changes} made on this phone ${pending === 1 ? 'has' : 'have'} not reached your account yet${online ? '' : " because you're offline"}.\n\n` +
+        `If you sign out, ${pending === 1 ? 'it is' : 'they are'} kept hidden on this phone and uploaded to your account the next time Finora is opened with internet. ` +
+        'Nobody else using this phone can see them.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Sign out', style: 'destructive', onPress: () => void signOut() },
@@ -314,8 +372,8 @@ export default function SettingsScreen() {
         <Group>
           <ListRow
             left={badge('user')}
-            title={user.email ?? 'Signed in'}
-            subtitle="Manage your account"
+            title={profileName || user.email || 'Signed in'}
+            subtitle={profileName ? `${user.email ?? ''} · name, password, delete account` : 'Name, password, delete account'}
             chevron
             onPress={() => router.push('/profile')}
           />
@@ -346,15 +404,45 @@ export default function SettingsScreen() {
 
       <SectionHeader title="Preferences" />
       <Group>
+        {!user && (
+          <ListRow left={badge('user-pen')} title="Your profile" subtitle={profileName || 'Add your name for a personal greeting'} chevron onPress={() => router.push('/profile')} />
+        )}
         <ListRow left={badge('banknote')} title="Currency" subtitle={CURRENCY_NAMES[currency]} chevron onPress={() => setCurrencyOpen(true)} />
+        <ListRow left={badge('layout-dashboard')} title="Customise Home" subtitle="Choose and order what Home shows" chevron onPress={() => router.push('/home-layout')} />
         <ListRow left={badge('palette')} title="Theme" subtitle={themeLabel} chevron onPress={() => setThemeOpen(true)} />
         <ListRow left={badge('tags')} title="Categories" subtitle="Add, rename or hide categories" chevron onPress={() => router.push('/categories')} />
-        <ListRow left={badge('zap')} title="Quick-add templates" subtitle="One-tap entries like Chai ₹20" chevron onPress={() => router.push('/templates')} />
+        <ListRow
+          left={badge('calendar-range')}
+          title="Month starts on"
+          subtitle={monthStartDay === 1 ? 'The 1st (calendar month)' : `The ${ordinal(monthStartDay)}, e.g. your salary day`}
+          chevron
+          onPress={() => setMonthStartOpen(true)}
+        />
+        <CaptureSettingsRow />
+        <ListRow left={badge('zap')} title="Quick-add templates" subtitle="Fill in entries like Auto ₹10 with one tap" chevron onPress={() => router.push('/templates')} />
       </Group>
 
       <SectionHeader title="Privacy & security" />
       <Group>
         <SwitchRow icon={badge('lock')} title="App lock" subtitle="Fingerprint, face or phone PIN" value={appLock} onChange={toggleAppLock} />
+        {appLock && (
+          <>
+            <ListRow
+              left={badge('clock')}
+              title="Lock automatically"
+              subtitle={APP_LOCK_AFTER_OPTIONS.find((o) => o.value === appLockAfterMs)?.label}
+              chevron
+              onPress={() => setLockAfterOpen(true)}
+            />
+            <SwitchRow
+              icon={badge('eye-off')}
+              title="Hide in recent apps"
+              subtitle="Shows a blank screen in the app switcher. Also blocks screenshots in Finora."
+              value={hideInRecents}
+              onChange={setHideInRecents}
+            />
+          </>
+        )}
         <SwitchRow
           icon={badge(privacy.hidden ? 'eye-off' : 'eye')}
           title="Hide amounts"
@@ -370,6 +458,25 @@ export default function SettingsScreen() {
           onChange={privacy.setStartHidden}
         />
       </Group>
+
+      {user && (
+        <>
+          <SectionHeader title="AI" />
+          <Group>
+            <ListRow
+              left={badge('key-round')}
+              title="Your Gemini API key"
+              subtitle={aiKey.loaded ? describeAiKey(aiKey.info) : 'Checking…'}
+              chevron
+              onPress={() => {
+                aiKey.refresh(); // its status may have changed on the server (e.g. ran out of quota)
+                setAiKeyOpen(true);
+              }}
+            />
+            {null}
+          </Group>
+        </>
+      )}
 
       <SectionHeader title="Notifications" />
       <Group>
@@ -387,6 +494,7 @@ export default function SettingsScreen() {
         )}
         <SwitchRow icon={badge('chart-column')} title="Weekly summary" subtitle="A Sunday evening look at your week" value={weekly} onChange={toggleWeekly} />
         <ListRow left={badge('bell')} title="Notifications" subtitle="Budget alerts and card due reminders" chevron onPress={checkNotificationPermission} />
+        <SmartNotificationSettings />
       </Group>
 
       <SectionHeader title="Your data" />
@@ -405,14 +513,23 @@ export default function SettingsScreen() {
 
       <SectionHeader title="About" />
       <Group>
-        <ListRow left={badge('shield-check')} title="Privacy policy" chevron onPress={() => WebBrowser.openBrowserAsync(PRIVACY_POLICY_URL)} />
+        <ListRow left={badge('shield-check')} title="Privacy policy" chevron onPress={() => withAppLockPaused(() => WebBrowser.openBrowserAsync(PRIVACY_POLICY_URL))} />
         <ListRow left={badge('mail')} title="Contact support" subtitle={SUPPORT_EMAIL} chevron onPress={() => Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=Finora`)} />
         {!user && (
-          <ListRow left={badge('trash-2', t.expense)} title="Delete account" subtitle="If you created one" chevron onPress={() => WebBrowser.openBrowserAsync(ACCOUNT_DELETION_URL)} />
+          <ListRow left={badge('trash-2', t.expense)} title="Delete account" subtitle="If you created one" chevron onPress={() => withAppLockPaused(() => WebBrowser.openBrowserAsync(ACCOUNT_DELETION_URL))} />
         )}
       </Group>
 
-      {user && <Button title="Sign out" icon="log-out" variant="danger" onPress={confirmSignOut} />}
+      {user && (
+        <Button
+          title={signingOut ? 'Backing up…' : 'Sign out'}
+          icon="log-out"
+          variant="danger"
+          loading={signingOut}
+          disabled={signingOut}
+          onPress={confirmSignOut}
+        />
+      )}
 
       <Text variant="caption" tone="subtle" center>
         Finora {Constants.expoConfig?.version ?? ''}
@@ -420,6 +537,45 @@ export default function SettingsScreen() {
       </Text>
 
       {/* ------------------------------------------------ sheets */}
+
+      <AiKeySheet visible={aiKeyOpen} info={aiKey.info} onClose={() => setAiKeyOpen(false)} onChange={aiKey.setInfo} />
+
+      <Sheet visible={monthStartOpen} title="Month starts on" onClose={() => setMonthStartOpen(false)}>
+        <Text variant="caption" tone="muted">
+          Paid on the 7th? Start your month on the 7th, so budgets, Home and reports run from one salary to the next.
+        </Text>
+        <View style={styles.dayGrid}>
+          {PERIOD_START_DAYS.map((day) => (
+            <Chip
+              key={day}
+              label={String(day)}
+              selected={day === monthStartDay}
+              onPress={async () => {
+                await setMonthStartDay(day);
+                setMonthStartOpen(false);
+                toast({ message: day === 1 ? 'Months follow the calendar' : `Your month now starts on the ${ordinal(day)}` });
+              }}
+            />
+          ))}
+        </View>
+      </Sheet>
+
+      <Sheet visible={lockAfterOpen} title="Lock automatically" onClose={() => setLockAfterOpen(false)}>
+        <Text variant="caption" tone="muted">
+          How long Finora can stay in the background before it asks for your fingerprint, face or PIN again.
+        </Text>
+        {APP_LOCK_AFTER_OPTIONS.map((o) => (
+          <ListRow
+            key={o.value}
+            title={o.label}
+            right={o.value === appLockAfterMs ? <Icon name="check" size={20} color={t.primary} /> : undefined}
+            onPress={async () => {
+              await setAppLockAfter(o.value);
+              setLockAfterOpen(false);
+            }}
+          />
+        ))}
+      </Sheet>
 
       <Sheet visible={currencyOpen} title="Currency" onClose={() => setCurrencyOpen(false)}>
         <Text variant="caption" tone="muted">
@@ -505,6 +661,7 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1, gap: 2 },
+  dayGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   group: { paddingHorizontal: space.lg, gap: 0 },
   signInRow: { flexDirection: 'row', gap: space.md, alignItems: 'flex-start' },
   sheetLabel: { marginTop: space.sm },

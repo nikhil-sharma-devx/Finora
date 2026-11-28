@@ -16,6 +16,7 @@ import { Donut } from '@/ui/donut';
 import { Icon } from '@/ui/icon';
 import { Button, Card, Chip, Divider, EmptyState, ListRow, Screen, SectionHeader, Skeleton, Text } from '@/ui/primitives';
 import { radius, space, useTheme } from '@/ui/theme';
+import { withAppLockPaused } from '@/features/lock/lock-pause';
 
 const CHART_HEIGHT = 120;
 
@@ -37,7 +38,7 @@ function YearReviewScreen() {
   async function share() {
     if (!review) return;
     try {
-      await Share.share({ message: yearReviewText(review, money, categoryName), title: `My ${review.year} in money` });
+      await withAppLockPaused(() => Share.share({ message: yearReviewText(review, money, categoryName), title: `My ${review.year} in money` }));
     } catch (e) {
       Alert.alert('Could not share', e instanceof Error ? e.message : String(e));
     }
@@ -206,10 +207,11 @@ function YearReviewScreen() {
     </>
   );
 
+  const biggestId = review.biggestExpense?.id;
   const biggest = review.biggestExpense && (
     <>
       <SectionHeader title="Biggest single expense" />
-      <Card onPress={() => router.push({ pathname: '/transaction', params: { id: review.biggestExpense!.id } })} accessibilityLabel="Open the biggest expense">
+      <Card onPress={() => biggestId && router.push({ pathname: '/transaction', params: { id: biggestId } })} accessibilityLabel="Open the biggest expense">
         <ListRow
           left={<CategoryBadge category={review.biggestExpense.categoryId ? cats.get(review.biggestExpense.categoryId) : undefined} />}
           title={review.biggestExpense.note.trim() || categoryName(review.biggestExpense.categoryId ?? '')}

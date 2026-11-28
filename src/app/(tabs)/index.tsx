@@ -6,15 +6,22 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { AccountBadge, BillStatusPill, TransactionRow } from '@/components/finance';
 import { accountLabel, isCreditCard, netWorth, outstandingMinor } from '@/domain/accounts';
 import { daysBetween } from '@/domain/credit-card';
-import { currentMonth, formatDay, formatMonth, shiftMonth, todayIso } from '@/domain/dates';
+import { currentPeriod, formatDay, formatPeriod, shiftMonth, todayIso } from '@/domain/dates';
 import { confirmRecurring, skipRecurring } from '@/db/planning-repository';
+import { countPendingCaptures } from '@/features/capture/captures-repository';
+import { CapturesBanner, SalaryPlanCard } from '@/features/home/home-extras';
+import { loadHomeLayout, type HomeSectionId } from '@/features/home/home-layout';
 import { describeInsight } from '@/features/home/insight-text';
+import { greetingFor } from '@/features/profile/profile-name';
+import { useDisplayName } from '@/features/profile/profile-store';
 import { useHomeData } from '@/features/home/use-home-data';
 import { BucketCard } from '@/features/insights/bucket-card';
 import { signed } from '@/features/insights/format';
 import { Columns } from '@/features/insights/ui';
-import { useFormatMoney, usePrivacy } from '@/features/privacy/privacy';
+import { useFormatMoney } from '@/features/privacy/privacy';
+import { HeaderActions } from '@/features/privacy/privacy-toggle';
 import { useSettings } from '@/features/settings/settings-context';
+import { useLiveQuery } from '@/lib/use-live-query';
 import { Donut } from '@/ui/donut';
 import { Icon, type IconName } from '@/ui/icon';
 import {
@@ -36,9 +43,10 @@ import { useToast } from '@/ui/toast';
 
 const TOP_CATEGORIES = 5;
 
-function greeting(): string {
-  const hour = new Date().getHours();
-  return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+/** "Hi Nikhil Sharma · Good evening", by the phone's local time; just the greeting until the name is known. */
+function greeting(name: string): string {
+  const hello = greetingFor(new Date());
+  return name ? `Hi ${name} · ${hello}` : hello;
 }
 
 export default function HomeScreen() {
@@ -46,12 +54,14 @@ export default function HomeScreen() {
   const db = useSQLiteContext();
   const toast = useToast();
   const { currency } = useSettings();
-  const { hidden, toggle } = usePrivacy();
   const format = useFormatMoney();
   const money = (minor: number) => format(minor, currency);
-  const [month, setMonth] = useState(currentMonth);
+  const [month, setMonth] = useState(currentPeriod);
   const { data, error } = useHomeData(month);
-  const isCurrent = month === currentMonth();
+  const name = useDisplayName();
+  const { data: layout } = useLiveQuery(loadHomeLayout, []);
+  const { data: pendingCaptures } = useLiveQuery(countPendingCaptures, []);
+  const isCurrent = month === currentPeriod();
 
   const spent = data?.summary.expenseMinor ?? 0;
   const earned = data?.summary.incomeMinor ?? 0;
@@ -75,10 +85,10 @@ export default function HomeScreen() {
     { icon: 'calendar', title: 'Cash flow', subtitle: 'Day by day', color: t.income, onPress: () => router.push('/cash-flow') },
     {
       icon: 'sparkles',
-      title: 'Year in review',
-      subtitle: String(new Date().getFullYear()),
+      title: 'Monthly review',
+      subtitle: 'Last month + tip',
       color: t.warning,
-      onPress: () => router.push('/year-review'),
+      onPress: () => router.push('/monthly-review'),
     },
   ];
 
@@ -86,17 +96,8 @@ export default function HomeScreen() {
     <View style={[styles.hero, { backgroundColor: t.hero }]}>
       <View style={styles.heroHead}>
         <Text variant="caption" color={t.heroMuted} style={styles.flex}>
-          Spent in {formatMonth(month)}
+          Spent in {formatPeriod(month)}
         </Text>
-        <Pressable
-          accessibilityRole="switch"
-          accessibilityState={{ checked: hidden }}
-          accessibilityLabel={hidden ? 'Show amounts' : 'Hide amounts'}
-          hitSlop={12}
-          onPress={toggle}
-          style={({ pressed }) => [styles.eye, { backgroundColor: 'rgba(255,255,255,0.14)' }, pressed && { opacity: 0.7 }]}>
-          <Icon name={hidden ? 'eye-off' : 'eye'} size={18} color={t.heroText} />
-        </Pressable>
       </View>
       {data ? (
         <Text variant="display" color={t.heroText} tabular numberOfLines={1} adjustsFontSizeToFit>
@@ -109,7 +110,7 @@ export default function HomeScreen() {
         <View style={styles.changeRow}>
           <Icon name={change > 0 ? 'arrow-up' : 'arrow-down'} size={14} color={t.heroText} />
           <Text variant="caption" color={t.heroText}>
-            {Math.abs(Math.round(change * 100))}% {change > 0 ? 'more' : 'less'} than {formatMonth(shiftMonth(month, -1))}
+            {Math.abs(Math.round(change * 100))}% {change > 0 ? 'more' : 'less'} than {formatPeriod(shiftMonth(month, -1))}
           </Text>
         </View>
       )}
@@ -198,7 +199,7 @@ export default function HomeScreen() {
                 </Text>
                 <Text variant="caption" tone={item.overdue ? 'expense' : 'muted'}>
                   {item.overdue ? 'Overdue · ' : ''}
-                  {item.date === todayIso() ? 'Today' : formatDay(item.date)} · {money(item.rule.amountMinor)}
+                  {item.date === todayIso() ? 'Today' : formatDay(item.date)} · {money(item.amountMinor)}
                 </Text>
               </View>
               {item.date === item.rule.nextDue && (
@@ -218,7 +219,7 @@ export default function HomeScreen() {
                     variant="primary"
                     size={36}
                     onPress={async () => {
-                      await confirmRecurring(db, item.rule);
+                      await confirmRecurring(db, item.rule, item.amountMinor);
                       toast({ message: `${item.rule.name} recorded` });
                     }}
                   />
@@ -346,7 +347,7 @@ export default function HomeScreen() {
 
   const accounts = data && data.accounts.length > 0 && (
     <>
-      <SectionHeader title={`Net worth ${signed(money, worth.netMinor)}`} action="Accounts" onAction={() => router.navigate('/accounts')} />
+      <SectionHeader title={`Money you have ${signed(money, worth.assetsMinor)}`} action="Accounts" onAction={() => router.navigate('/accounts')} />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
         {data.accounts.map((a) => (
           <Card key={a.id} style={styles.accountCard} onPress={() => router.push({ pathname: '/accounts/[id]', params: { id: a.id } })} accessibilityLabel={accountLabel(a)}>
@@ -411,18 +412,47 @@ export default function HomeScreen() {
     </>
   );
 
+  // Sections in the order the user chose (Settings → Customise Home); hidden ones are left out.
+  const sections: Record<HomeSectionId, React.ReactNode> = {
+    captures: isCurrent && pendingCaptures ? <CapturesBanner /> : null,
+    salary: isCurrent ? <SalaryPlanCard currency={currency} /> : null,
+    actions,
+    tools: toolRow,
+    upcoming,
+    insights,
+    buckets,
+    bills,
+    breakdown,
+    accounts,
+    recent,
+  };
+  // Each section keeps the screen's spacing between its title and card; empty ones are left out entirely.
+  const ordered = (layout ?? [])
+    .filter((item) => item.visible && sections[item.id])
+    .map((item) => (
+      <View key={item.id} style={styles.section}>
+        {sections[item.id]}
+      </View>
+    ));
+  // On wide screens the first half goes left; on phones both columns stack in order.
+  const half = Math.ceil(ordered.length / 2);
+  const left = ordered.slice(0, half);
+  const right = ordered.slice(half);
+
   return (
     <View style={styles.flex}>
       <Screen tabBar>
         <View style={styles.header}>
           <View style={styles.flex}>
             <Text variant="caption" tone="muted">
-              {greeting()}
+              {greeting(name)}
             </Text>
-            <Text variant="title">{isCurrent ? 'This month' : formatMonth(month)}</Text>
+            <Text variant="title">{isCurrent ? 'This month' : formatPeriod(month)}</Text>
           </View>
-          <IconButton icon="chevron-left" label="Previous month" onPress={() => setMonth(shiftMonth(month, -1))} />
-          <IconButton icon="chevron-right" label="Next month" onPress={() => setMonth(shiftMonth(month, 1))} />
+          <HeaderActions>
+            <IconButton icon="chevron-left" label="Previous month" onPress={() => setMonth(shiftMonth(month, -1))} />
+            <IconButton icon="chevron-right" label="Next month" onPress={() => setMonth(shiftMonth(month, 1))} />
+          </HeaderActions>
         </View>
 
         {error && (
@@ -431,27 +461,7 @@ export default function HomeScreen() {
           </Card>
         )}
 
-        <Columns
-          left={
-            <>
-              {hero}
-              {actions}
-              {toolRow}
-              {upcoming}
-              {insights}
-              {buckets}
-            </>
-          }
-          right={
-            <>
-              {bills}
-              {breakdown}
-              {accounts}
-              {addAccounts}
-              {recent}
-            </>
-          }
-        />
+        <Columns left={<>{hero}{left}</>} right={<>{right}{addAccounts}</>} />
       </Screen>
       <Fab label="Add transaction" onPress={() => router.push('/transaction')} />
     </View>
@@ -460,10 +470,10 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  section: { gap: space.lg },
   header: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingTop: space.sm },
   hero: { borderRadius: radius.xl, padding: space.xl, gap: space.xs },
   heroHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  eye: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   changeRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   heroDivider: { height: StyleSheet.hairlineWidth, opacity: 0.4, marginVertical: space.md },
   heroStats: { flexDirection: 'row', gap: space.lg },

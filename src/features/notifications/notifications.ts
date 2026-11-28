@@ -1,6 +1,8 @@
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import { Platform } from 'react-native';
+import { withAppLockPaused } from '@/features/lock/lock-pause';
+import { currentQuietHours, outOfQuietHours } from './quiet-hours';
 
 export const BUDGET_CHANNEL_ID = 'budgets';
 /** The daily digest gets its own channel, so people can silence it without losing bill and budget alerts. */
@@ -35,12 +37,18 @@ export async function ensureNotificationPermission(): Promise<boolean> {
   const current = await Notifications.getPermissionsAsync();
   if (current.granted) return true;
   if (!current.canAskAgain) return false;
-  return (await Notifications.requestPermissionsAsync()).granted;
+  return (await withAppLockPaused(() => Notifications.requestPermissionsAsync())).granted;
 }
 
+/** Shows an alert now, or when quiet hours end if it is quiet time. */
 export async function showNotification(title: string, body: string): Promise<void> {
+  const now = new Date();
+  const at = outOfQuietHours(now, currentQuietHours());
   await Notifications.scheduleNotificationAsync({
     content: { title, body, ...(Platform.OS === 'android' ? { channelId: BUDGET_CHANNEL_ID } : {}) },
-    trigger: null,
+    trigger:
+      at.getTime() === now.getTime()
+        ? null
+        : { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, ...(Platform.OS === 'android' ? { channelId: BUDGET_CHANNEL_ID } : {}) },
   });
 }

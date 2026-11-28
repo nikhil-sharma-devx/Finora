@@ -3,7 +3,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { getMonthSummary, getSetting, listBudgets, listCategories, setSetting } from '@/db/repository';
 import { budgetStatuses, thresholdToAlert } from '@/domain/budgets';
-import { currentMonth } from '@/domain/dates';
+import { currentPeriod } from '@/domain/dates';
 import { formatMinor, type CurrencyCode } from '@/domain/money';
 import { showNotification } from '@/features/notifications/notifications';
 import { isPrivacyModeOn } from '@/features/privacy/privacy-settings';
@@ -19,7 +19,7 @@ export async function checkBudgetAlerts(db: SQLiteDatabase, currency: CurrencyCo
     if (budgets.length === 0) return;
     if (!(await Notifications.getPermissionsAsync()).granted) return;
 
-    const month = currentMonth();
+    const month = currentPeriod();
     const [summary, categories] = await Promise.all([getMonthSummary(db, month), listCategories(db)]);
     const names = new Map(categories.map((c) => [c.id, c.name]));
     const hideAmounts = await isPrivacyModeOn(db);
