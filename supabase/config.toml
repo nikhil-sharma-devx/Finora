@@ -1,0 +1,16 @@
+# Minimal Supabase CLI config for Finora. Run `npx supabase link --project-ref ltzwztxwaijcyzrglrsc` once.
+project_id = "finora"
+
+# These functions require a signed-in user; the platform rejects calls without a valid user JWT.
+[functions.map-statement]
+verify_jwt = true
+
+[functions.delete-account]
+verify_jwt = true
+
+[functions.assistant]
+verify_jwt = true
+
+# Called by pg_cron, not by the app: no user JWT. The function checks the shared CRON_SECRET header itself.
+[functions.daily-digest]
+verify_jwt = false
