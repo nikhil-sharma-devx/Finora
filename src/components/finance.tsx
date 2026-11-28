@@ -111,7 +111,6 @@ export function CategoryPicker({
   onChange: (id: string) => void;
   onManage?: () => void;
 }) {
-  const t = useTheme();
   const [open, setOpen] = useState(false);
   const selected = categories.find((c) => c.id === value);
   return (
@@ -122,7 +121,43 @@ export function CategoryPicker({
         left={selected ? <CategoryBadge category={selected} size={28} /> : undefined}
         onPress={() => setOpen(true)}
       />
-      <Sheet visible={open} title={label} onClose={() => setOpen(false)}>
+      <CategorySheet visible={open} title={label} categories={categories} value={value} onPick={onChange} onClose={() => setOpen(false)} onManage={onManage} />
+    </>
+  );
+}
+
+/** A sheet with a grid of categories; picking one closes it. */
+export function CategorySheet({
+  visible,
+  title,
+  message,
+  categories,
+  value,
+  onPick,
+  onClose,
+  onManage,
+}: {
+  visible: boolean;
+  title: string;
+  message?: string;
+  categories: readonly Category[];
+  value: string | null;
+  onPick: (id: string) => void;
+  onClose: () => void;
+  onManage?: () => void;
+}) {
+  const t = useTheme();
+  const setOpen = (next: boolean) => {
+    if (!next) onClose();
+  };
+  return (
+    <>
+      <Sheet visible={visible} title={title} onClose={onClose}>
+        {message ? (
+          <Text variant="caption" tone="muted">
+            {message}
+          </Text>
+        ) : null}
         <View style={styles.grid}>
           {categories.map((c) => {
             const isSelected = c.id === value;
@@ -133,7 +168,7 @@ export function CategoryPicker({
                 accessibilityState={{ selected: isSelected }}
                 accessibilityLabel={c.name}
                 onPress={() => {
-                  onChange(c.id);
+                  onPick(c.id);
                   setOpen(false);
                 }}
                 style={[styles.gridCell, { borderColor: isSelected ? t.primary : 'transparent', backgroundColor: isSelected ? t.primarySoft : 'transparent' }]}>
