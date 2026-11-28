@@ -3,7 +3,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { netWorth } from '@/domain/accounts';
 import { addDays, monthRange, shiftMonth, type IsoDate, type MonthKey } from '@/domain/dates';
-import { loanStatus, type LoanStatus } from '@/domain/loans';
+import { amortisation, loanStatus, type LoanStatus } from '@/domain/loans';
 import { merchantKey } from '@/domain/merchant';
 import { nextOccurrenceOnOrAfter, occurrencesBetween, type Frequency } from '@/domain/recurrence';
 import type { CategoryKind, TxKind } from '@/domain/types';
@@ -206,16 +206,34 @@ export interface UpcomingItem {
   rule: RecurringRule;
   date: IsoDate;
   overdue: boolean;
+  /** The amount for this occurrence: usually the rule's, but a loan instalment may have been changed. */
+  amountMinor: number;
 }
 
+/** Gives the amount of one occurrence of a rule (see loanInstalmentAmounts). */
+export type OccurrenceAmount = (rule: Pick<RecurringRule, 'id' | 'amountMinor'>, date: IsoDate) => number;
+
 /** Occurrences due between now and `until`, including overdue reminders, soonest first. */
-export function upcomingOccurrences(rules: readonly RecurringRule[], today: IsoDate, until: IsoDate): UpcomingItem[] {
+export function upcomingOccurrences(
+  rules: readonly RecurringRule[],
+  today: IsoDate,
+  until: IsoDate,
+  amountFor: OccurrenceAmount = (rule) => rule.amountMinor,
+): UpcomingItem[] {
   const items: UpcomingItem[] = [];
   for (const rule of rules) {
     if (!rule.nextDue) continue;
-    const from = rule.mode === 'remind' ? rule.nextDue : rule.nextDue > today ? rule.nextDue : addDays(today, 1);
+    // Reminders stay until marked paid or skipped, except daily ones: yesterday's auto fare is not worth chasing.
+    const from =
+      rule.mode === 'remind'
+        ? rule.frequency === 'daily' && rule.nextDue < today
+          ? today
+          : rule.nextDue
+        : rule.nextDue > today
+          ? rule.nextDue
+          : addDays(today, 1);
     for (const date of occurrencesBetween(rule.anchorDate, rule.frequency, from, until, rule.endDate, 60)) {
-      items.push({ rule, date, overdue: date < today });
+      items.push({ rule, date, overdue: date < today, amountMinor: amountFor(rule, date) });
     }
   }
   return items.sort((a, b) => a.date.localeCompare(b.date));
@@ -314,6 +332,8 @@ export interface Loan {
   tenureMonths: number;
   firstEmiDate: IsoDate;
   accountId: string | null;
+  /** Instalments the user changed: instalment number -> amount. */
+  emiOverrides?: Readonly<Record<number, number>>;
 }
 
 export interface LoanWithStatus extends Loan {
@@ -321,12 +341,60 @@ export interface LoanWithStatus extends Loan {
 }
 
 export async function listLoans(db: SQLiteDatabase, today: IsoDate): Promise<LoanWithStatus[]> {
-  const loans = await db.getAllAsync<Loan>(
+  const rows = await db.getAllAsync<Omit<Loan, 'emiOverrides'> & { emiOverrides: string | null }>(
     `SELECT id, name, lender, principal_minor AS principalMinor, annual_rate_bp AS annualRateBp, tenure_months AS tenureMonths,
-       first_emi_date AS firstEmiDate, account_id AS accountId
+       first_emi_date AS firstEmiDate, account_id AS accountId, emi_overrides AS emiOverrides
      FROM loans WHERE deleted_at IS NULL ORDER BY created_at`,
   );
-  return loans.map((loan) => ({ ...loan, status: loanStatus(loan, today) }));
+  return rows.map((row) => {
+    const loan: Loan = { ...row, emiOverrides: parseOverrides(row.emiOverrides) };
+    return { ...loan, status: loanStatus(loan, today) };
+  });
+}
+
+/** Reads the stored JSON, ignoring anything malformed (e.g. written by a future version). */
+function parseOverrides(json: string | null): Record<number, number> {
+  if (!json) return {};
+  try {
+    const parsed: unknown = JSON.parse(json);
+    const out: Record<number, number> = {};
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        const n = Number(k);
+        if (Number.isInteger(n) && n >= 1 && typeof v === 'number' && Number.isInteger(v) && v >= 0) out[n] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Sets the amount of one instalment (1-based), or puts it back to the regular
+ * EMI with null. The loan's reminder is kept in step (its end date may move).
+ */
+export async function setLoanInstalmentAmount(db: SQLiteDatabase, loanId: string, number: number, amountMinor: number | null, today: IsoDate): Promise<void> {
+  const loan = (await listLoans(db, today)).find((l) => l.id === loanId);
+  if (!loan) throw new Error('This loan no longer exists.');
+  if (amountMinor !== null && !(Number.isInteger(amountMinor) && amountMinor >= 0)) throw new Error('Enter an amount of zero or more.');
+  const overrides: Record<number, number> = { ...loan.emiOverrides };
+  if (amountMinor === null) delete overrides[number];
+  else overrides[number] = amountMinor;
+  const { status: _status, id: _id, ...terms } = loan;
+  await saveLoan(db, { ...terms, emiOverrides: overrides }, today, loanId);
+}
+
+/**
+ * The amount of each loan reminder occurrence, following instalments the user
+ * changed. Other rules keep their own amount.
+ */
+export async function loanInstalmentAmounts(db: SQLiteDatabase, today: IsoDate): Promise<OccurrenceAmount> {
+  const byRule = new Map<string, Map<IsoDate, number>>();
+  for (const loan of await listLoans(db, today)) {
+    byRule.set(loanRuleId(loan.id), new Map(amortisation(loan).map((row) => [row.date, row.emiMinor])));
+  }
+  return (rule, date) => byRule.get(rule.id)?.get(date) ?? rule.amountMinor;
 }
 
 /** The EMI reminder that goes with a loan. */
@@ -339,19 +407,30 @@ export async function saveLoan(db: SQLiteDatabase, input: Omit<Loan, 'id'>, toda
   if (!(input.tenureMonths >= 1 && input.tenureMonths <= 600)) throw new Error('Enter the tenure in months (1 to 600).');
   if (!(input.annualRateBp >= 0 && input.annualRateBp <= 10000)) throw new Error('Enter the interest rate as a yearly percentage.');
   const t = now();
-  const values = [input.name.trim(), input.lender.trim(), input.principalMinor, input.annualRateBp, input.tenureMonths, input.firstEmiDate, input.accountId];
+  const overrides = input.emiOverrides && Object.keys(input.emiOverrides).length > 0 ? JSON.stringify(input.emiOverrides) : null;
+  const values = [
+    input.name.trim(),
+    input.lender.trim(),
+    input.principalMinor,
+    input.annualRateBp,
+    input.tenureMonths,
+    input.firstEmiDate,
+    input.accountId,
+  ];
   if (id) {
+    // Editing the loan without passing overrides keeps the ones already set.
     await db.runAsync(
       `UPDATE loans SET name = ?, lender = ?, principal_minor = ?, annual_rate_bp = ?, tenure_months = ?, first_emi_date = ?, account_id = ?,
-         updated_at = ?, dirty = 1 WHERE id = ?`,
-      [...values, t, id],
+         emi_overrides = CASE WHEN ? THEN ? ELSE emi_overrides END, updated_at = ?, dirty = 1 WHERE id = ?`,
+      [...values, input.emiOverrides !== undefined ? 1 : 0, overrides, t, id],
     );
   } else {
     id = `loan-${Crypto.randomUUID()}`;
     await db.runAsync(
-      `INSERT INTO loans (id, name, lender, principal_minor, annual_rate_bp, tenure_months, first_emi_date, account_id, created_at, updated_at, dirty)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-      [id, ...values, t, t],
+      `INSERT INTO loans (id, name, lender, principal_minor, annual_rate_bp, tenure_months, first_emi_date, account_id, emi_overrides,
+         created_at, updated_at, dirty)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+      [id, ...values, overrides, t, t],
     );
   }
   const status = loanStatus(input, today);
@@ -386,15 +465,16 @@ export async function deleteLoan(db: SQLiteDatabase, id: string): Promise<void> 
 
 // ---------------------------------------------------------------- history & tags
 
-/** Net worth at the end of each of the last `months` months (oldest first). */
-export async function netWorthHistory(db: SQLiteDatabase, current: MonthKey, months: number): Promise<{ month: MonthKey; netMinor: number }[]> {
+/**
+ * Money you have (cash, bank and wallet balances; card and loan debt not
+ * subtracted) at the end of each of the last `months` months, oldest first.
+ */
+export async function moneyHistory(db: SQLiteDatabase, current: MonthKey, months: number): Promise<{ month: MonthKey; amountMinor: number }[]> {
   const result = [];
   for (let i = months - 1; i >= 0; i--) {
     const month = shiftMonth(current, -i);
     const end = monthRange(month).end;
-    const [accounts, loans] = await Promise.all([listAccounts(db, end), listLoans(db, end)]);
-    const loanDebt = loans.reduce((s, l) => s + l.status.outstandingPrincipalMinor, 0);
-    result.push({ month, netMinor: netWorth(accounts, loanDebt).netMinor });
+    result.push({ month, amountMinor: netWorth(await listAccounts(db, end)).assetsMinor });
   }
   return result;
 }

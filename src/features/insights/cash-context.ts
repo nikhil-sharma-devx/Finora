@@ -1,7 +1,8 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { getCurrentCycle, getLatestCardBill, listAccounts } from '@/db/accounts-repository';
-import { listRecurring, loanRuleId, type RecurringRule } from '@/db/planning-repository';
+import { emiPurchasesBetweenMinor, listEmis } from '@/db/emi-repository';
+import { listRecurring, loanInstalmentAmounts, loanRuleId, type OccurrenceAmount, type RecurringRule } from '@/db/planning-repository';
 import { searchTransactions } from '@/db/repository';
 import { isCreditCard } from '@/domain/accounts';
 import {
@@ -15,8 +16,9 @@ import {
   type CashEvent,
   type LiquidTest,
 } from '@/domain/cash-flow';
-import { cycleContaining, dueDateFor, nextStatementDate } from '@/domain/credit-card';
+import { cycleContaining, dueDateFor, lastStatementDate, nextStatementDate } from '@/domain/credit-card';
 import { addDays, type IsoDate } from '@/domain/dates';
+import { emiSchedule } from '@/domain/emi';
 import type { AccountWithBalance, Category, TxKind } from '@/domain/types';
 
 /** Accounts and schedules needed to project cash flow. */
@@ -31,6 +33,8 @@ export interface CashContext {
   /** For recorded transactions: does this account hold spendable money? */
   isLiquid: LiquidTest;
   isCard: (accountId: string | null) => boolean;
+  /** Each recurring occurrence's amount (loan instalments the user changed differ from the rule). */
+  amountFor: OccurrenceAmount;
   /** Per-card everyday-spend estimates, filled on first use. */
   cardEstimates?: Map<string, Promise<CardSpendEstimate>>;
 }
@@ -38,7 +42,7 @@ export interface CashContext {
 const EMI_PREFIX = loanRuleId('');
 
 export async function loadCashContext(db: SQLiteDatabase, today: IsoDate): Promise<CashContext> {
-  const [accounts, rules] = await Promise.all([listAccounts(db, today), listRecurring(db)]);
+  const [accounts, rules, amountFor] = await Promise.all([listAccounts(db, today), listRecurring(db), loanInstalmentAmounts(db, today)]);
   const liquid = new Set(accounts.filter((a) => !isCreditCard(a)).map((a) => a.id));
   const cards = new Set(accounts.filter(isCreditCard).map((a) => a.id));
   const hasLiquidAccounts = liquid.size > 0;
@@ -51,6 +55,7 @@ export async function loadCashContext(db: SQLiteDatabase, today: IsoDate): Promi
     // Without any bank or cash account, everything not on a card counts as cash, so the calendar shows net flow.
     isLiquid: (id) => (id === null ? !hasLiquidAccounts : liquid.has(id) || (!hasLiquidAccounts && !cards.has(id))),
     isCard: (id) => id !== null && cards.has(id),
+    amountFor,
   };
 }
 
@@ -104,7 +109,12 @@ export async function loadProjectedEvents(
   const ruleEvents = projectRules(
     ctx.rules,
     { from, to, today: ctx.today },
-    { isLiquid: (id) => ctx.isLiquid(id) || !ctx.isCard(id), isEmi: (rule) => rule.id.startsWith(EMI_PREFIX), isCard: ctx.isCard },
+    {
+      isLiquid: (id) => ctx.isLiquid(id) || !ctx.isCard(id),
+      isEmi: (rule) => rule.id.startsWith(EMI_PREFIX),
+      isCard: ctx.isCard,
+      amountFor: ctx.amountFor,
+    },
   );
 
   const dues: CardDue[] = [];
@@ -114,15 +124,32 @@ export async function loadProjectedEvents(
     if (bill && ['unpaid', 'partially_paid', 'overdue'].includes(bill.status)) {
       dues.push({ cardId: card.id, label: `${card.name} bill`, dueDate: bill.dueDate, remainingMinor: Math.max(bill.totalDueMinor - bill.paidMinor, 0) });
     }
-    if (cycle && cycle.spentMinor > 0) {
+    // EMI purchases in the open cycle are not billed in full: their instalments are added below.
+    const soFarMinor = cycle ? cycle.spentMinor - (await emiPurchasesBetweenMinor(db, card.id, cycle.start, ctx.today)) : 0;
+    if (cycle && soFarMinor > 0) {
       const statement = nextStatementDate(ctx.today, card.statementDay);
       dues.push({
         cardId: card.id,
         label: `${card.name} bill (so far)`,
         dueDate: dueDateFor(statement, card.statementDay, card.dueDay),
-        remainingMinor: cycle.spentMinor,
+        remainingMinor: soFarMinor,
         estimate: true,
       });
+    }
+    // Card EMI instalments not billed yet, each on the bill that will charge it (known amounts, not estimates).
+    const billed = lastStatementDate(ctx.today, card.statementDay);
+    for (const emi of await listEmis(db, card.id)) {
+      for (const row of emiSchedule(emi, card.statementDay)) {
+        if (row.billDate <= billed) continue;
+        const dueDate = dueDateFor(row.billDate, card.statementDay, card.dueDay);
+        if (dueDate > to) break;
+        dues.push({
+          cardId: card.id,
+          label: `${emi.name} EMI (${row.number}/${emi.tenureMonths})`,
+          dueDate,
+          remainingMinor: row.emiMinor + (row.number === 1 ? emi.processingFeeMinor : 0),
+        });
+      }
     }
     if (options.projectCardCycles) {
       const { statementDay, dueDay } = card;

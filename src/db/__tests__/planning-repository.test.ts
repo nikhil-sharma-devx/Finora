@@ -79,6 +79,26 @@ describe('recurring rules', () => {
   });
 });
 
+describe('daily recurring items', () => {
+  it('records a daily auto item for each missed day', async () => {
+    const db = await makeMigratedDb();
+    await saveRecurring(db, { ...rent, name: 'Milk', amountMinor: 6000, categoryId: 'cat_groceries', frequency: 'daily', anchorDate: '2026-11-25' });
+    expect(await processDueRecurring(db, '2026-11-28')).toBe(4); // 25th to 28th
+    expect(await processDueRecurring(db, '2026-11-28')).toBe(0);
+  });
+
+  it('a daily reminder only asks about today, not every missed day', async () => {
+    const db = await makeMigratedDb();
+    await saveRecurring(db, { ...rent, name: 'Auto', amountMinor: 1000, categoryId: 'cat_transport', frequency: 'daily', mode: 'remind', anchorDate: '2026-11-20' });
+    const items = upcomingOccurrences(await listRecurring(db), '2026-11-28', '2026-11-30');
+    expect(items.map((u) => [u.date, u.overdue])).toEqual([
+      ['2026-11-28', false],
+      ['2026-11-29', false],
+      ['2026-11-30', false],
+    ]);
+  });
+});
+
 describe('learned categories', () => {
   it('remembers a merchant once the user picks its category', async () => {
     const db = await makeMigratedDb();

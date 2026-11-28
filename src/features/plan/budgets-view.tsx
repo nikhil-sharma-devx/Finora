@@ -5,7 +5,7 @@ import { CategoryBadge } from '@/components/finance';
 import { getMonthSummary, listBudgets, listCategories } from '@/db/repository';
 import { budgetStatuses } from '@/domain/budgets';
 import { daysBetween } from '@/domain/credit-card';
-import { currentMonth, monthRange, todayIso } from '@/domain/dates';
+import { currentPeriod, periodRange, todayIso } from '@/domain/dates';
 import { useFormatMoney } from '@/features/privacy/privacy';
 import { useSettings } from '@/features/settings/settings-context';
 import { useLiveQuery } from '@/lib/use-live-query';
@@ -16,13 +16,13 @@ export function BudgetsView() {
   const formatMinor = useFormatMoney();
   const t = useTheme();
   const { currency } = useSettings();
-  const month = currentMonth();
+  const month = currentPeriod();
   const { data } = useLiveQuery(async (db) => {
     const [budgets, summary, categories] = await Promise.all([listBudgets(db), getMonthSummary(db, month), listCategories(db, { includeArchived: true })]);
     return { statuses: budgetStatuses(budgets, summary), categories: new Map(categories.map((c) => [c.id, c])) };
   }, [month]);
 
-  const daysLeft = daysBetween(todayIso(), monthRange(month).end) + 1;
+  const daysLeft = daysBetween(todayIso(), periodRange(month).end) + 1;
   const overall = data?.statuses.find((s) => s.budget.categoryId === null);
   const perCategory = data?.statuses.filter((s) => s.budget.categoryId !== null) ?? [];
   const tone = (ratio: number) => (ratio >= 1 ? t.expense : ratio >= 0.8 ? t.warning : t.primary);

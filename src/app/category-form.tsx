@@ -8,9 +8,10 @@ import { getCategoryBucket, setCategoryBucket } from '@/db/insights-repository';
 import { archiveCategory, listCategories, saveCategory } from '@/db/repository';
 import { BUCKET_LABEL, defaultBucket, type Bucket } from '@/domain/buckets';
 import type { CategoryKind } from '@/domain/types';
+import { KeyboardView } from '@/ui/keyboard-view';
 import { CATEGORY_ICON_CHOICES, Icon } from '@/ui/icon';
 import { Button, IconBadge, Segmented, Text, TextField } from '@/ui/primitives';
-import { CATEGORY_COLORS, radius, space, useTheme } from '@/ui/theme';
+import { CATEGORY_COLORS, colorLabel, iconLabel, radius, space, useTheme } from '@/ui/theme';
 import { useToast } from '@/ui/toast';
 
 export default function CategoryFormScreen() {
@@ -75,7 +76,7 @@ export default function CategoryFormScreen() {
   }
 
   return (
-    <View style={[styles.flex, { backgroundColor: t.background }]}>
+    <KeyboardView style={[styles.flex, { backgroundColor: t.background }]}>
       <Stack.Screen options={{ title: id ? 'Edit category' : `New ${kind === 'expense' ? 'spending' : 'income'} category` }} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.preview}>
@@ -121,7 +122,7 @@ export default function CategoryFormScreen() {
               key={c}
               accessibilityRole="radio"
               accessibilityState={{ checked: color === c }}
-              accessibilityLabel={`Colour ${c}`}
+              accessibilityLabel={colorLabel(c)}
               onPress={() => setColor(c)}
               style={[styles.color, { backgroundColor: c, borderColor: color === c ? t.text : 'transparent' }]}>
               {color === c && <Icon name="check" size={16} color="#FFFFFF" strokeWidth={3} />}
@@ -140,7 +141,7 @@ export default function CategoryFormScreen() {
                 key={name}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: selected }}
-                accessibilityLabel={`Icon ${name}`}
+                accessibilityLabel={iconLabel(name)}
                 onPress={() => setIcon(name)}
                 style={[styles.iconCell, { backgroundColor: selected ? `${color}22` : t.surface, borderColor: selected ? color : t.border }]}>
                 <Icon name={name} size={22} color={selected ? color : t.textMuted} />
@@ -153,7 +154,7 @@ export default function CategoryFormScreen() {
         {id && <Button title="Hide" icon="trash-2" variant="danger" onPress={confirmArchive} style={styles.hide} />}
         <Button title={id ? 'Save' : 'Add category'} onPress={save} loading={saving} disabled={name.trim() === ''} style={styles.flex} />
       </View>
-    </View>
+    </KeyboardView>
   );
 }
 
