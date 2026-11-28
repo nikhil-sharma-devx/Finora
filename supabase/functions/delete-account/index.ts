@@ -1,6 +1,7 @@
-// Permanently deletes the calling user: first their receipt photos in Storage
-// (files are not covered by database cascades), then the user, which removes
-// all their rows through the ON DELETE CASCADE on auth.users.
+// Permanently deletes the calling user: first any receipt photos in Storage
+// (left from test builds; files are not covered by database cascades) and
+// their own Gemini key in Vault, then the user, which removes all their rows
+// through the ON DELETE CASCADE on auth.users.
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 import { adminClient, json, requireUser } from '../_shared/auth.ts';
@@ -31,6 +32,14 @@ Deno.serve(async (req) => {
     await deleteReceipts(admin, user.id);
   } catch (e) {
     console.error('delete-account: receipts', { userId: user.id, message: e instanceof Error ? e.message : String(e) });
+    return json({ error: 'Could not delete the account. Please try again.' }, 500);
+  }
+
+  // The user's own Gemini key lives in Vault, which the auth.users cascade does not reach directly.
+  // Deleting the row removes the Vault secret (trigger); done explicitly first so a failure stops here.
+  const { error: keyError } = await admin.rpc('finora_ai_key_delete', { p_user_id: user.id });
+  if (keyError) {
+    console.error('delete-account: ai key', { userId: user.id, message: keyError.message });
     return json({ error: 'Could not delete the account. Please try again.' }, 500);
   }
 
