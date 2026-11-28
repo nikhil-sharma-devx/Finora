@@ -16,6 +16,8 @@ interface ToastOptions {
 const ToastContext = createContext<((toast: ToastOptions) => void) | null>(null);
 
 const DURATION_MS = 3500;
+/** Toasts with an action (Undo) stay longer, so there is time to reach the button. */
+const ACTION_DURATION_MS = 8000;
 
 /** Brief confirmation messages ("Saved", "Deleted · Undo") shown above the tab bar. */
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -33,7 +35,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       if (timer.current) clearTimeout(timer.current);
       setToast({ ...next, id: Date.now() });
       Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }).start();
-      timer.current = setTimeout(hide, DURATION_MS);
+      timer.current = setTimeout(hide, next.action ? ACTION_DURATION_MS : DURATION_MS);
     },
     [hide, opacity],
   );
@@ -62,7 +64,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 accessibilityRole="button"
                 hitSlop={10}
                 onPress={() => {
-                  toast.action!.onPress();
+                  toast.action?.onPress();
                   hide();
                 }}>
                 <Text variant="bodyStrong" color="#7EE2C9">

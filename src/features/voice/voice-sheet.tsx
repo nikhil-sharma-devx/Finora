@@ -37,6 +37,7 @@ import {
   WEB_RECORDING_MIME,
 } from './recording';
 import { MicGlyph } from './voice-button';
+import { withAppLockPaused } from '@/features/lock/lock-pause';
 
 /** Hard cap on a clip, matching the Edge Function. */
 export const MAX_VOICE_SECONDS = 60;
@@ -123,7 +124,7 @@ function VoiceRecorder({
         if (alive.current) setPhase({ name: 'error', message: unavailable });
         return;
       }
-      const permission = await requestRecordingPermissionsAsync();
+      const permission = await withAppLockPaused(() => requestRecordingPermissionsAsync());
       if (!permission.granted) {
         busy.current = false;
         if (!alive.current) return;

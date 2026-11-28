@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SHEET_MAX_WIDTH, useIsWide } from './layout';
@@ -18,7 +18,8 @@ export function Sheet({ visible, title, onClose, children }: { visible: boolean;
   return (
     <Modal visible={visible} transparent animationType={wide ? 'fade' : 'slide'} onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={[styles.backdrop, { backgroundColor: t.overlay }]} onPress={onClose} accessibilityLabel="Close" />
-      <View style={wide ? styles.dialogHost : styles.sheetHost} pointerEvents="box-none">
+      {/* Edge-to-edge Android does not resize for the keyboard, so the sheet lifts itself above it. */}
+      <KeyboardAvoidingView behavior="padding" style={wide ? styles.dialogHost : styles.sheetHost} pointerEvents="box-none">
         <View
           accessibilityViewIsModal
           style={[
@@ -36,7 +37,7 @@ export function Sheet({ visible, title, onClose, children }: { visible: boolean;
             {children}
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

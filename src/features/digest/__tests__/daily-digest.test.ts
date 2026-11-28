@@ -177,6 +177,28 @@ describe('composeDigest', () => {
   });
 });
 
+describe('rescheduleDailyDigest across connections', () => {
+  beforeEach(() => jest.spyOn(console, 'warn').mockImplementation(() => {}));
+  afterEach(() => jest.restoreAllMocks());
+
+  // Regression: a re-plan requested on the background task's own connection (which is closed right
+  // after) must not be merged into one waiting on the app's connection, or vice versa.
+  it('does not share a waiting re-plan between two different database connections', async () => {
+    const env = load();
+    const appDb = await dbWithSpending(env);
+    const taskDb = await dbWithSpending(env);
+    await Promise.all([env.digest.rescheduleDailyDigest(appDb, at(18, 0)), env.digest.rescheduleDailyDigest(taskDb, at(18, 0))]);
+    expect(env.notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it('still merges repeated requests on the same connection', async () => {
+    const env = load();
+    const db = await dbWithSpending(env);
+    await Promise.all([env.digest.rescheduleDailyDigest(db, at(18, 0)), env.digest.rescheduleDailyDigest(db, at(18, 0))]);
+    expect(env.notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('syncDigestBackgroundTask', () => {
   beforeEach(() => jest.spyOn(console, 'warn').mockImplementation(() => {}));
   afterEach(() => jest.restoreAllMocks());

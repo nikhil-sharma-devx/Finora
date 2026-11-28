@@ -4,23 +4,28 @@ import * as SplashScreen from 'expo-splash-screen';
 import { SQLiteProvider } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
 
 import { DATABASE_NAME, migrateDatabase } from '@/db/migrations';
 // Defines the daily digest background task at startup, as TaskManager requires.
 import '@/features/digest/digest-task';
 import { CardRemindersScheduler } from '@/features/accounts/card-reminders-scheduler';
 import { AuthProvider } from '@/features/auth/auth-context';
+import { ProfileNameSync } from '@/features/profile/profile-store';
+import { ShareIntentHandler } from '@/features/capture/share-intent';
+import { CaptureBridge } from '@/features/capture/use-capture-sync';
 import { AppLockGate } from '@/features/lock/app-lock';
 import { configureNotifications } from '@/features/notifications/notifications';
 import { PrivacyProvider } from '@/features/privacy/privacy';
 import { SettingsProvider } from '@/features/settings/settings-context';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { SyncProvider } from '@/sync/sync-provider';
-import { Icon } from '@/ui/icon';
-import { Button, Text } from '@/ui/primitives';
-import { fonts, space, useTheme } from '@/ui/theme';
+import { fonts, useTheme } from '@/ui/theme';
+import { ErrorFallback, ScreenErrorBoundary } from '@/ui/screen-error-boundary';
 import { ToastProvider } from '@/ui/toast';
+import { WidgetBridge } from '@/features/widget/widget-bridge';
+import { MonthlyReviewScheduler } from '@/features/insights/monthly-review-schedule';
+import { UnusualSpendingWatcher } from '@/features/insights/unusual-alerts';
+import { NotificationRouter } from '@/features/notifications/notification-router';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -60,6 +65,14 @@ export default function RootLayout() {
               <ToastProvider>
                 <AppLockGate>
                   <CardRemindersScheduler />
+                  <ProfileNameSync />
+                  <CaptureBridge />
+                  <ShareIntentHandler />
+                  <WidgetBridge />
+                  <NotificationRouter />
+                  <UnusualSpendingWatcher />
+                  <MonthlyReviewScheduler />
+                  <ScreenErrorBoundary>
                   <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.background } }}>
                     <Stack.Screen name="(tabs)" />
                     <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
@@ -72,6 +85,12 @@ export default function RootLayout() {
                     <Stack.Screen name="recurring-form" options={modal} />
                     <Stack.Screen name="goal-form" options={modal} />
                     <Stack.Screen name="loan-form" options={modal} />
+                    <Stack.Screen name="emi-form" options={modal} />
+                    <Stack.Screen name="card-settings" options={modal} />
+                    <Stack.Screen name="cash-count" options={modal} />
+                    <Stack.Screen name="home-layout" options={{ ...header, title: 'Customise Home' }} />
+                    <Stack.Screen name="monthly-review" options={{ ...header, title: 'Monthly review' }} />
+                    <Stack.Screen name="capture-inbox" options={{ ...header, title: 'To confirm' }} />
                     <Stack.Screen name="loans/[id]" options={{ ...header, title: '' }} />
                     <Stack.Screen name="sign-in" options={{ ...modal, title: 'Sign in' }} />
                     <Stack.Screen name="accounts/[id]" options={{ ...header, title: '' }} />
@@ -79,13 +98,14 @@ export default function RootLayout() {
                     <Stack.Screen name="templates" options={{ ...header, title: 'Templates' }} />
                     <Stack.Screen name="import" options={{ ...header, title: 'Import statement' }} />
                     <Stack.Screen name="reports" options={{ ...header, title: 'Reports' }} />
-                    <Stack.Screen name="profile" options={{ ...header, title: 'Your account' }} />
+                    <Stack.Screen name="profile" options={{ ...header, title: 'Your profile' }} />
                     <Stack.Screen name="backup" options={{ ...header, title: 'Backup & restore' }} />
                     <Stack.Screen name="split-form" options={modal} />
                     <Stack.Screen name="people/index" options={{ ...header, title: 'Shared expenses' }} />
                     <Stack.Screen name="people/[id]" options={{ ...header, title: '' }} />
                     <Stack.Screen name="auth-callback" />
                   </Stack>
+                  </ScreenErrorBoundary>
                 </AppLockGate>
               </ToastProvider>
             </SyncProvider>
@@ -97,28 +117,14 @@ export default function RootLayout() {
   );
 }
 
-/** Shown instead of a blank screen if a screen crashes. */
+/**
+ * Last resort, for errors in the providers themselves. Errors in screens are
+ * caught lower down by ScreenErrorBoundary, which keeps the database open.
+ */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
-  const t = useTheme();
   useEffect(() => {
     SplashScreen.hideAsync();
-    console.error('Unhandled screen error', error);
+    console.error('Unhandled app error', error);
   }, [error]);
-  return (
-    <View style={[styles.error, { backgroundColor: t.background }]}>
-      <Icon name="circle-alert" size={40} color={t.expense} />
-      <Text variant="title" center>
-        Something went wrong
-      </Text>
-      <Text tone="muted" center>
-        Your data is safe. Try again, and if this keeps happening, restart the app.
-      </Text>
-      <Button title="Try again" onPress={retry} style={styles.retry} />
-    </View>
-  );
+  return <ErrorFallback onRetry={retry} />;
 }
-
-const styles = StyleSheet.create({
-  error: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.md, padding: space.xxl },
-  retry: { alignSelf: 'stretch', marginTop: space.md },
-});

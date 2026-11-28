@@ -218,15 +218,21 @@ export function refreshPushDigest(db: SQLiteDatabase, input: PushRefreshInput): 
  * Call before signing out, while the session still exists: removes this
  * install's row so the server stops sending this account's summary here.
  * Waits a few seconds at most and never throws, so sign-out also works
- * offline (the server then ignores the row once another account registers
- * this phone, or after 45 days without a launch).
+ * offline. Returns false when the row may still exist; the caller then
+ * finishes the job later (see features/auth/pending-sign-out).
  */
-export async function unregisterPushDigestForSignOut(db: SQLiteDatabase): Promise<void> {
+export async function unregisterPushDigestForSignOut(db: SQLiteDatabase): Promise<boolean> {
+  let removed = false;
   try {
     const { data } = await supabase.auth.getSession();
     const userId = data.session?.user.id;
     if (userId) {
-      await Promise.race([removeRow(userId).catch(() => false), new Promise((resolve) => setTimeout(resolve, SIGN_OUT_TIMEOUT_MS))]);
+      removed = await Promise.race([
+        removeRow(userId).catch(() => false),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), SIGN_OUT_TIMEOUT_MS)),
+      ]);
+    } else {
+      removed = true;
     }
   } catch {
     // Signing out must not fail because of this.
@@ -234,4 +240,5 @@ export async function unregisterPushDigestForSignOut(db: SQLiteDatabase): Promis
   lastUpsert = null;
   await setServerDigestActive(db, false).catch(() => {});
   setStatus(null);
+  return removed;
 }

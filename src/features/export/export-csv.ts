@@ -8,6 +8,7 @@ import { accountLabel } from '@/domain/accounts';
 import { todayIso } from '@/domain/dates';
 import { minorToPlain, type CurrencyCode } from '@/domain/money';
 import { toCsv } from '@/import/csv';
+import { withAppLockPaused } from '@/features/lock/lock-pause';
 
 /** Stops spreadsheet apps from running text such as "=HYPERLINK(...)" as a formula. */
 function safeText(value: string): string {
@@ -50,6 +51,6 @@ export async function exportTransactionsCsv(db: SQLiteDatabase, currency: Curren
   // The BOM makes Excel open the file as UTF-8, so ₹ and non-English notes display correctly.
   await file.write(`﻿${csv}`);
 
-  await Sharing.shareAsync(file.uri, { mimeType: 'text/csv', dialogTitle: 'Export Finora data' });
+  await withAppLockPaused(() => Sharing.shareAsync(file.uri, { mimeType: 'text/csv', dialogTitle: 'Export Finora data' }));
   return transactions.length;
 }

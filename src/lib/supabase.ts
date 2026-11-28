@@ -25,6 +25,13 @@ export const supabase = createClient(url, publishableKey, {
   },
 });
 
+/** A client that stores nothing and never touches the app's own session (used to finish an offline sign-out). */
+export function createIsolatedClient() {
+  return createClient(url!, publishableKey!, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'finora-isolated' },
+  });
+}
+
 // Only refresh the session while the app is in the foreground.
 AppState.addEventListener('change', (state) => {
   if (state === 'active') supabase.auth.startAutoRefresh();
