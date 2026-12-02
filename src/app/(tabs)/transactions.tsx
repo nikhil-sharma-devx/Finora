@@ -23,6 +23,7 @@ import { CalendarView } from '@/features/activity/calendar-view';
 import { useLiveQuery } from '@/lib/use-live-query';
 import { Icon } from '@/ui/icon';
 import { Button, Chip, Divider, EmptyState, Fab, IconButton, ListRow, Skeleton, Text, Segmented } from '@/ui/primitives';
+import { usePullRefresh } from '@/ui/pull-refresh';
 import { Sheet } from '@/ui/sheet';
 import { radius, space, TAB_BAR_INSET, useTheme } from '@/ui/theme';
 
@@ -69,6 +70,7 @@ const KINDS: { value: TxKind | null; label: string }[] = [
 export default function ActivityScreen() {
   const formatMinor = useFormatMoney();
   const t = useTheme();
+  const pullRefresh = usePullRefresh();
   const params = useLocalSearchParams<{ categoryId?: string; q?: string }>();
   const { currency } = useSettings();
   const [month, setMonth] = useState(currentPeriod);
@@ -364,6 +366,7 @@ export default function ActivityScreen() {
         contentContainerStyle={styles.list}
         stickySectionHeadersEnabled={false}
         keyboardShouldPersistTaps="handled"
+        refreshControl={pullRefresh}
         renderSectionHeader={({ section }) =>
           section.title === LARGEST_FIRST ? (
             <View style={styles.dayHeaderTight} />

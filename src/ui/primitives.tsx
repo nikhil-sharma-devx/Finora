@@ -28,6 +28,7 @@ import { withAlpha } from './color';
 import { Icon, type IconName } from './icon';
 import { KeyboardView } from './keyboard-view';
 import { MAX_CONTENT_WIDTH, useIsWide } from './layout';
+import { usePullRefresh } from './pull-refresh';
 import { elevation, fonts, radius, space, TAB_BAR_INSET, type, useTheme, type TextVariant } from './theme';
 
 // ---------------------------------------------------------------- text
@@ -130,6 +131,8 @@ export function Screen({
 }) {
   const t = useTheme();
   const wide = useIsWide();
+  // Every scrolling screen can be pulled down to sync and reload, unless it brings its own refresh control.
+  const pullRefresh = usePullRefresh();
   const padding = { paddingBottom: (tabBar ? TAB_BAR_INSET : 0) + space.huge * 2 };
   // On tablets and wide windows the content is centred in a readable column.
   const column = wide && styles.wideColumn;
@@ -141,7 +144,7 @@ export function Screen({
           <Animated.ScrollView
             contentContainerStyle={[styles.screenContent, padding, column, contentStyle]}
             keyboardShouldPersistTaps="handled"
-            refreshControl={refreshControl}>
+            refreshControl={refreshControl ?? pullRefresh}>
             {children}
           </Animated.ScrollView>
         </KeyboardView>
