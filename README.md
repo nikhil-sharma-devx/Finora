@@ -1,56 +1,109 @@
-# Welcome to your Expo app 👋
+# Finora
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+An offline-first expense tracker for Android, built with Expo (SDK 58), Expo Router, SQLite and Supabase.
 
-## Get started
+## Features
+All features are free for now (`BILLING_ENABLED = false` in `src/features/pro/use-is-pro.ts`); paid Pro is planned for a later release.
 
-1. Install dependencies
+**Accounts and credit cards**
+- Bank accounts, credit cards, cash and wallets, with live balances and net worth
+- Transfers between accounts (ATM withdrawals, card bill payments) that are not counted as spending
+- Credit cards: bill generation date, due date, credit limit and available credit, bill amount (calculated or entered
+  from the bank statement, with minimum due), "Mark as paid" from any account, paid / partly paid / overdue status,
+  bill history, and reminders 3 days before and on the due date
+- Statement import into a chosen account; card payments and ATM withdrawals in statements become transfers
 
-   ```bash
-   npm install
-   ```
+**Core**
+- Onboarding, app lock (fingerprint / face / PIN), light and dark themes
+- Add, edit and delete (with undo) expenses, income and transfers; your own categories with icons and colours
+- Search and filter by text, type, account and category
+- Monthly summary: net, spent, earned, spending by category
+- CSV export of all transactions; currency setting; light and dark mode
+- Works fully offline, no account needed
 
-2. Start the app
+**Sync, import, budgets, reports**
+- Statement import: CSV / XLS / XLSX from SBI, HDFC, ICICI, Axis, Kotak, Paytm and most other banks, parsed on the phone.
+  Unknown layouts can be detected with Gemini (only the first 25 rows, masked, are sent; see below).
+- Cloud sync and backup across phones (Supabase), with sign-in by Google, email + password, or email code
+- Monthly budgets per category or overall, with alerts at 80% and 100%
+- Yearly reports: month-by-month income vs spending, savings rate, category breakdown
 
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
+## Develop
 ```bash
-npm run reset-project
+npm install
+npx expo start          # press "a" for an Android emulator, or scan the QR code with Expo Go
+npm test                # unit tests: parsers, money, dates, budgets, sync engine
+npm run typecheck
+npx expo lint
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+## One-time backend setup (Supabase)
+Run these from this folder. The CLI steps need your Supabase login.
 
-### Other setup steps
+1. `npx supabase login`
+2. `npx supabase link --project-ref ltzwztxwaijcyzrglrsc` (asks for the database password)
+3. `npx supabase db push`: creates the `categories`, `transactions` and `budgets` tables with row-level security
+4. `npx supabase secrets set --env-file supabase/functions/.env.local`: uploads the Gemini key (file is git-ignored)
+5. `npx supabase functions deploy map-statement` and `npx supabase functions deploy delete-account`
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+Then in the Supabase dashboard:
 
-## Learn more
+6. **Authentication → URL Configuration → Redirect URLs**: add `finora://**` and, for testing in Expo Go, `exp://**`
+7. **Authentication → Sign In / Providers → Google**: enable it with your Google OAuth **Web** client ID and client secret.
+   In Google Cloud Console, that client's *Authorized redirect URIs* must include
+   `https://ltzwztxwaijcyzrglrsc.supabase.co/auth/v1/callback`.
+8. **Authentication → Emails → SMTP Settings**: host `smtp.gmail.com`, port `587`, your Gmail address and its app password.
+9. **Authentication → Emails → Templates → Magic Link**: include `{{ .Token }}` so emails contain a 6-digit code,
+   e.g. `Your Finora sign-in code is {{ .Token }}`.
 
-To learn more about developing your project with Expo, look at the following resources:
+## Where secrets live
+| Value | Location |
+|---|---|
+| Supabase URL, publishable key | `.env` (public by design, committed, shipped in the app) |
+| Gemini API key | `supabase/functions/.env.local` → Supabase Edge Function secret (never in the app) |
+| SMTP password, Google client secret | Supabase dashboard only |
+| Supabase secret key | Not used by this codebase; Edge Functions receive it automatically |
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## Publishing
+See `store/PLAY_STORE.md` for the store listing, Data safety answers and release checklist, `store/site/` for the
+privacy policy and account-deletion pages, and `store/*.png` for the icon and feature graphic.
 
-## Join the community
+## Build an installable APK
+```bash
+npx eas-cli@latest login
+npx eas-cli@latest build --platform android --profile preview
+```
+`production` builds the `.aab` for the Play Store.
 
-Join our community of developers creating universal apps.
+## How sync works
+Every local write marks the row `dirty`. A sync pushes dirty rows, then pulls rows whose server timestamp is newer than
+the last pull. Conflicts are resolved by the most recent edit (`updated_at`), enforced on the server by a trigger and on
+the phone during pull. Deletes are soft (`deleted_at`). Imported statement lines have ids derived from the line itself,
+so importing the same statement on two phones does not create duplicates. Guest data is moved into the first account
+that signs in; signing out removes the data from the phone.
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+## Architecture
+- `src/app/`: screens (Expo Router). Screens compose UI and call feature hooks; they hold no SQL.
+- `src/ui/`: the design system. Tokens (`theme.ts`: colour, type, spacing, elevation, light/dark), the icon set (`icon.tsx`,
+  individually imported icons), and components (`primitives.tsx`, `sheet.tsx`, `toast.tsx`, `donut.tsx`, `date-field.tsx`).
+- `src/components/`: finance-specific composites built on `ui/` (transaction row, pickers, badges).
+- `src/domain/`: pure business rules with no I/O (money, dates, card billing cycles, budgets, net worth).
+- `src/db/`: SQLite migrations and repositories. Every write marks rows dirty and emits a change event.
+- `src/lib/use-live-query.ts`: the single data-loading pattern. It reloads on focus and on any data change, and drops stale results.
+- `src/sync/`: two-way cloud sync (push dirty rows, pull by server timestamp, last-write-wins).
+- `src/import/`: statement readers, parsers, import planning (transfers, dedupe) and the AI column-mapping fallback.
+- `src/features/`: app-level providers and flows (auth, settings, app lock, notifications, export, Pro).
+- `supabase/`: database migrations (row-level security) and Edge Functions.
+
+**Balances** are anchored: an account's balance is "as of" a date. Transactions on or before it are already included
+(except ones added by hand later that day), and earlier balances are worked out backwards. So importing old statements
+never double counts.
+
+## Project layout
+- `src/app/` – screens (Expo Router)
+- `src/domain/` – money, dates, categories, budgets (pure logic)
+- `src/import/` – statement readers, parsers, AI-mapping fallback
+- `src/db/` – SQLite migrations and queries
+- `src/sync/` – sync engine and provider
+- `src/features/` – auth, settings, export, budgets alerts, notifications, Pro
+- `supabase/` – database migration and Edge Functions (`map-statement`, `delete-account`)
