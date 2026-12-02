@@ -20,7 +20,8 @@ export function unlockTime(wantedAt: string): Date {
 }
 
 export function remainingMs(now: Date, wantedAt: string): number {
-  return Math.max(unlockTime(wantedAt).getTime() - now.getTime(), 0);
+  // Never more than the lock itself: a screen clock a moment behind the item's timestamp must not read "25h".
+  return Math.min(Math.max(unlockTime(wantedAt).getTime() - now.getTime(), 0), COOLDOWN_MS);
 }
 
 /** Whether the 24 hours are over, so "Bought it" and "Skip it" can be used. */
