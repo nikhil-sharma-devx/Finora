@@ -3,6 +3,10 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { getSetting, setSetting } from '@/db/repository';
 import type { FlavourLanguage } from '@/features/ai/local-lines';
 
+/** How many memes a day the user can pick. */
+export const MEMES_PER_DAY_CHOICES = [1, 2, 3, 5] as const;
+export type MemesPerDay = (typeof MEMES_PER_DAY_CHOICES)[number];
+
 /** Both are off until the user turns them on. Keys start with `tool_` so "delete my data" clears them. */
 export interface RoastSettings {
   /** A friendly tease right after a spending streak (for example the 4th delivery order of the week). */
@@ -10,7 +14,7 @@ export interface RoastSettings {
   /** A funny money meme at a random time of day, never inside quiet hours. */
   memes: boolean;
   language: FlavourLanguage;
-  memesPerDay: 1 | 2;
+  memesPerDay: MemesPerDay;
 }
 
 export const ROAST_KEYS = {
@@ -26,7 +30,7 @@ export const DEFAULT_ROAST_SETTINGS: RoastSettings = { roast: false, memes: fals
 
 export function parseRoastSettings(raw: Partial<Record<keyof typeof ROAST_KEYS, string | null>>): RoastSettings {
   const language = raw.language === 'en' || raw.language === 'hi' || raw.language === 'hinglish' ? raw.language : DEFAULT_ROAST_SETTINGS.language;
-  return { roast: raw.roast === '1', memes: raw.memes === '1', language, memesPerDay: raw.perDay === '2' ? 2 : 1 };
+  return { roast: raw.roast === '1', memes: raw.memes === '1', language, memesPerDay: MEMES_PER_DAY_CHOICES.find((n) => String(n) === raw.perDay) ?? 1 };
 }
 
 export async function loadRoastSettings(db: SQLiteDatabase): Promise<RoastSettings> {

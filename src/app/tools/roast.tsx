@@ -6,7 +6,7 @@ import { Linking, StyleSheet, Switch, View } from 'react-native';
 import { getFlavour } from '@/features/ai/flavour';
 import { ensureNotificationPermission } from '@/features/notifications/notifications';
 import { scheduleMemes } from '@/features/roast/meme-schedule';
-import { DEFAULT_ROAST_SETTINGS, loadRoastSettings, saveRoastSettings, type RoastSettings } from '@/features/roast/roast-settings';
+import { DEFAULT_ROAST_SETTINGS, loadRoastSettings, MEMES_PER_DAY_CHOICES, saveRoastSettings, type RoastSettings } from '@/features/roast/roast-settings';
 import { ShareCard, shareCard } from '@/features/share-card/share-card';
 import { Button, Card, ListRow, Screen, Segmented, Text } from '@/ui/primitives';
 import { space, useTheme } from '@/ui/theme';
@@ -68,7 +68,7 @@ export default function RoastScreen() {
         />
         <ListRow
           title="Money memes"
-          subtitle={`A funny one-liner ${settings.memesPerDay === 1 ? 'once' : 'twice'} a day, never in quiet hours`}
+          subtitle={`A funny one-liner ${settings.memesPerDay === 1 ? 'once' : `${settings.memesPerDay} times`} a day at random moments, never in quiet hours`}
           right={<Switch value={settings.memes} onValueChange={(on) => void toggleMemes(on)} trackColor={{ true: t.primary, false: t.borderStrong }} thumbColor="#FFFFFF" accessibilityLabel="Money memes" />}
         />
       </Card>
@@ -85,12 +85,9 @@ export default function RoastScreen() {
           Memes per day
         </Text>
         <Segmented
-          options={[
-            { value: '1', label: 'One' },
-            { value: '2', label: 'Two' },
-          ]}
-          value={String(settings.memesPerDay) as '1' | '2'}
-          onChange={(v) => void update({ ...settings, memesPerDay: v === '2' ? 2 : 1 })}
+          options={MEMES_PER_DAY_CHOICES.map((n) => ({ value: String(n), label: String(n) }))}
+          value={String(settings.memesPerDay)}
+          onChange={(v) => void update({ ...settings, memesPerDay: MEMES_PER_DAY_CHOICES.find((n) => String(n) === v) ?? 1 })}
         />
       </View>
 
