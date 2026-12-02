@@ -15,8 +15,10 @@ import { loadRoastSettings, ROAST_KEYS } from './roast-settings';
 const MEME_CHANNEL_ID = 'memes';
 const ID_PREFIX = 'meme-';
 const DAYS_AHEAD = 7;
-/** Gemini is asked for this many at most per refresh; the rest of the week uses ready-made lines. */
-const MAX_REMOTE = 8;
+/** The server returns at most this many lines per call, so more are fetched in several calls. */
+const LINES_PER_CALL = 8;
+/** At most this many calls per refresh (24 fresh lines); the rest of the week uses ready-made lines. */
+const MAX_CALLS = 3;
 const REFRESH_AFTER_MS = 12 * 60 * 60 * 1000;
 
 async function cancelScheduledMemes(): Promise<void> {
@@ -37,7 +39,9 @@ export async function scheduleMemes(db: SQLiteDatabase): Promise<void> {
   }
   const slots = planMemeSlots(new Date(), await loadQuietHours(db), settings.memesPerDay, DAYS_AHEAD);
   if (slots.length === 0) return;
-  const remote = await getFlavourLines({ kind: 'meme', language: settings.language }, Math.min(slots.length, MAX_REMOTE));
+  const calls = Math.min(MAX_CALLS, Math.ceil(slots.length / LINES_PER_CALL));
+  const batches = await Promise.all(Array.from({ length: calls }, () => getFlavourLines({ kind: 'meme', language: settings.language }, LINES_PER_CALL)));
+  const remote = [...new Set(batches.flat())];
   const used = new Set(remote);
   for (let i = 0; i < slots.length; i++) {
     let body = remote[i];
