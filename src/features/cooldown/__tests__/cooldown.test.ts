@@ -25,6 +25,12 @@ describe('cooldown timing', () => {
     expect(canDecide(at(COOLDOWN_MS + 1), wantedAt)).toBe(true);
     expect(remainingMs(at(COOLDOWN_MS * 2), wantedAt)).toBe(0);
   });
+
+  it('never reads more than 24h, even when the screen clock is a moment behind', () => {
+    const wantedAt = T0.toISOString();
+    expect(decideLabel(at(-90_000), wantedAt)).toBe('Decide in 24h');
+    expect(remainingMs(at(-90_000), wantedAt)).toBe(COOLDOWN_MS);
+  });
 });
 
 describe('cooldown items', () => {

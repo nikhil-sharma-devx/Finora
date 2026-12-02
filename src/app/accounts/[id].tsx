@@ -229,7 +229,9 @@ export default function AccountDetailScreen() {
                   latest.status === 'unpaid' || latest.status === 'partially_paid'
                     ? daysToDue === 0
                       ? 'Today'
-                      : `In ${daysToDue} day${daysToDue === 1 ? '' : 's'}`
+                      : daysToDue < 0
+                        ? `${-daysToDue} day${daysToDue === -1 ? '' : 's'} late`
+                        : `In ${daysToDue} day${daysToDue === 1 ? '' : 's'}`
                     : latest.status === 'overdue'
                       ? `${-daysToDue} day${daysToDue === -1 ? '' : 's'} late`
                       : undefined
