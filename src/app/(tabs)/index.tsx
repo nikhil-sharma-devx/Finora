@@ -162,7 +162,9 @@ export default function HomeScreen() {
     { icon: 'arrow-down-left', label: 'Income', a11y: 'Add income', onPress: () => router.push({ pathname: '/transaction', params: { kind: 'income' } }) },
     { icon: 'arrow-left-right', label: 'Transfer', a11y: 'Add transfer', onPress: () => router.push({ pathname: '/transaction', params: { kind: 'transfer' } }) },
     { icon: 'users', label: 'Split', a11y: 'Split a bill', onPress: () => router.push('/split-form') },
+    { icon: 'heart-handshake', label: 'Udhar', a11y: 'Money lent and borrowed', onPress: () => router.push('/people') },
     { icon: 'file-up', label: 'Import', a11y: 'Import a statement', onPress: () => router.push('/import') },
+    { icon: 'chart-pie', label: 'Budget', a11y: 'Open budgets', onPress: () => router.push('/budget') },
     { icon: 'lightbulb', label: 'Tools', a11y: 'Open tools', onPress: () => router.push('/tools' as Href) },
   ];
 
@@ -235,10 +237,10 @@ export default function HomeScreen() {
     </View>
   );
 
-  // With 7 shortcuts the row is scrollable: Cash and Repeat come first because
+  // Ten shortcuts in two rows of five, so nothing hides off-screen. Cash and Repeat come first because
   // they're the most frequent actions for a daily user.
   const actions = (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.actions}>
+    <View style={styles.actions}>
       {quickActions.map((a) => (
         <Pressable
           key={a.label}
@@ -252,7 +254,7 @@ export default function HomeScreen() {
           <Text variant="caption">{a.label}</Text>
         </Pressable>
       ))}
-    </ScrollView>
+    </View>
   );
 
   const toolRow = (
@@ -580,8 +582,8 @@ const styles = StyleSheet.create({
   changeRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   heroDivider: { height: StyleSheet.hairlineWidth, opacity: 0.4, marginVertical: space.md },
   heroStats: { flexDirection: 'row', gap: space.lg },
-  actions: { flexDirection: 'row', gap: space.lg, paddingRight: space.lg },
-  action: { alignItems: 'center', gap: space.xs + 2, width: 64 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', rowGap: space.lg },
+  action: { alignItems: 'center', gap: space.xs + 2, width: '20%' },
   actionIcon: { width: 52, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },
   tools: { flexDirection: 'row', gap: space.sm },
   tool: { flex: 1, padding: space.md, gap: space.sm, minWidth: 0 },
