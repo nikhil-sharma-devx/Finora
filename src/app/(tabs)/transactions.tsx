@@ -8,7 +8,7 @@ import { listAccounts } from '@/db/accounts-repository';
 import { runQuery } from '@/db/query-repository';
 import { listCategories, searchTransactions } from '@/db/repository';
 import { accountLabel } from '@/domain/accounts';
-import { currentMonth, formatDay, formatMonth, monthRange, shiftMonth, todayIso } from '@/domain/dates';
+import { currentPeriod, formatDay, formatPeriod, periodRange, shiftMonth, todayIso } from '@/domain/dates';
 import { extractTags } from '@/domain/merchant';
 import { MAX_QUESTION_LENGTH } from '@/domain/nl-query';
 import type { Transaction, TxKind } from '@/domain/types';
@@ -18,9 +18,11 @@ import { useAsk } from '@/features/ask/use-ask';
 import { useSettings } from '@/features/settings/settings-context';
 import { VoiceButton } from '@/features/voice/voice-button';
 import { useFormatMoney } from '@/features/privacy/privacy';
+import { PrivacyToggle } from '@/features/privacy/privacy-toggle';
+import { CalendarView } from '@/features/activity/calendar-view';
 import { useLiveQuery } from '@/lib/use-live-query';
 import { Icon } from '@/ui/icon';
-import { Button, Chip, Divider, EmptyState, Fab, IconButton, ListRow, Skeleton, Text } from '@/ui/primitives';
+import { Button, Chip, Divider, EmptyState, Fab, IconButton, ListRow, Skeleton, Text, Segmented } from '@/ui/primitives';
 import { Sheet } from '@/ui/sheet';
 import { radius, space, TAB_BAR_INSET, useTheme } from '@/ui/theme';
 
@@ -32,6 +34,8 @@ interface DaySection {
 
 /** Section title used for "biggest first" answers, which are not grouped by day. */
 const LARGEST_FIRST = 'largest';
+/** Lookup used while the screen's own data is still loading (answer rows can arrive first). */
+const EMPTY_MAP = new Map<string, never>();
 
 const ASK_SUGGESTIONS = [
   'How much did I spend this month?',
@@ -67,7 +71,9 @@ export default function ActivityScreen() {
   const t = useTheme();
   const params = useLocalSearchParams<{ categoryId?: string; q?: string }>();
   const { currency } = useSettings();
-  const [month, setMonth] = useState(currentMonth);
+  const [month, setMonth] = useState(currentPeriod);
+  /** List of transactions, or a calendar with day / week / month summaries. */
+  const [view, setView] = useState<'list' | 'calendar'>('list');
   const [text, setText] = useState(params.q ?? '');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<TxKind | null>(null);
@@ -98,9 +104,10 @@ export default function ActivityScreen() {
   }, [text]);
 
   const searching = query.trim() !== '';
+  const calendar = view === 'calendar' && !searching && !askMode;
   const { data } = useLiveQuery(
     async (db) => {
-      const range = searching ? {} : monthRange(month);
+      const range = searching ? {} : periodRange(month);
       const [transactions, categories, accounts] = await Promise.all([
         searchTransactions(db, { text: query, kind, accountId, categoryId, ...range }),
         listCategories(db, { includeArchived: true }),
@@ -173,6 +180,7 @@ export default function ActivityScreen() {
           Activity
         </Text>
         <View style={styles.titleActions}>
+          <PrivacyToggle />
           <VoiceButton label="Add by voice" onPress={() => router.push({ pathname: '/transaction', params: { voice: '1' } })} />
           <IconButton icon="file-up" label="Import a statement" onPress={() => router.push('/import')} />
         </View>
@@ -278,6 +286,17 @@ export default function ActivityScreen() {
             </View>
           )}
 
+          {!searching && (
+            <Segmented
+              options={[
+                { value: 'list', label: 'List' },
+                { value: 'calendar', label: 'Calendar' },
+              ]}
+              value={view}
+              onChange={setView}
+            />
+          )}
+
           <View style={styles.monthRow}>
             {searching ? (
               <Text variant="label" tone="muted" style={styles.flex}>
@@ -287,13 +306,23 @@ export default function ActivityScreen() {
               <>
                 <IconButton icon="chevron-left" label="Previous month" variant="plain" size={34} onPress={() => setMonth(shiftMonth(month, -1))} />
                 <Text variant="headline" center style={styles.flex}>
-                  {formatMonth(month)}
+                  {formatPeriod(month)}
                 </Text>
                 <IconButton icon="chevron-right" label="Next month" variant="plain" size={34} onPress={() => setMonth(shiftMonth(month, 1))} />
               </>
             )}
           </View>
-          {data && data.transactions.length > 0 && (
+          {calendar && data && (
+            <CalendarView
+              range={periodRange(month)}
+              transactions={data.transactions}
+              categories={data.categoriesById}
+              accounts={data.accountsById}
+              currency={currency}
+              monthLabel={formatPeriod(month)}
+            />
+          )}
+          {!calendar && data && data.transactions.length > 0 && (
             <View style={[styles.totals, { backgroundColor: t.surface, borderColor: t.border }]}>
               <View style={styles.flex}>
                 <Text variant="caption" tone="muted">
@@ -329,7 +358,7 @@ export default function ActivityScreen() {
   return (
     <SafeAreaView edges={['top']} style={[styles.flex, { backgroundColor: t.background }]}>
       <SectionList
-        sections={sections}
+        sections={calendar ? [] : sections}
         keyExtractor={(x) => x.id}
         ListHeaderComponent={header}
         contentContainerStyle={styles.list}
@@ -357,8 +386,8 @@ export default function ActivityScreen() {
             {index > 0 && <Divider inset={52} />}
             <TransactionRow
               transaction={item}
-              categories={data!.categoriesById}
-              accounts={data!.accountsById}
+              categories={data?.categoriesById ?? EMPTY_MAP}
+              accounts={data?.accountsById ?? EMPTY_MAP}
               currency={currency}
               showDate={askMode && largestFirst}
               onPress={() => router.push({ pathname: '/transaction', params: { id: item.id } })}
@@ -374,7 +403,7 @@ export default function ActivityScreen() {
           ) : undefined
         }
         ListEmptyComponent={
-          askMode ? undefined : !data ? (
+          askMode || calendar ? undefined : !data ? (
             <View style={styles.skeletons}>
               {[0, 1, 2, 3].map((i) => (
                 <Skeleton key={i} height={52} radius={radius.md} />
@@ -384,7 +413,7 @@ export default function ActivityScreen() {
             <EmptyState
               icon={searching || activeFilters || kind ? 'search' : 'receipt'}
               title={searching || activeFilters || kind ? 'No matches' : 'No transactions'}
-              message={searching || activeFilters || kind ? 'Try a different search or clear the filters.' : `Nothing was recorded in ${formatMonth(month)}.`}
+              message={searching || activeFilters || kind ? 'Try a different search or clear the filters.' : `Nothing was recorded in ${formatPeriod(month)}.`}
             />
           )
         }

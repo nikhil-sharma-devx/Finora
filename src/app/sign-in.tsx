@@ -1,10 +1,16 @@
 import { router } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 
 import { SignInCancelledError, signInWithGoogle } from '@/features/auth/oauth';
+import { NewPasswordFields } from '@/features/auth/password-fields';
 import { isGoogleSignInEnabled } from '@/features/auth/providers';
+import { nameProblem } from '@/features/profile/profile-name';
+import { saveProfileName } from '@/features/profile/profile-store';
+import { newPasswordProblem } from '@/domain/password';
 import { supabase } from '@/lib/supabase';
+import { KeyboardView } from '@/ui/keyboard-view';
 import { Icon } from '@/ui/icon';
 import { Button, Card, Segmented, Text, TextField } from '@/ui/primitives';
 import { radius, space, useTheme } from '@/ui/theme';
@@ -14,7 +20,6 @@ type Busy = 'google' | 'password' | 'code' | 'verify' | null;
 type Mode = 'signin' | 'signup';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const MIN_PASSWORD_LENGTH = 8;
 
 export default function SignInScreen() {
   const t = useTheme();
@@ -22,6 +27,10 @@ export default function SignInScreen() {
   const [mode, setMode] = useState<Mode>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const db = useSQLiteContext();
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
   /** 'signup' confirms a new account; 'email' signs in an existing one. */
@@ -35,7 +44,9 @@ export default function SignInScreen() {
 
   const trimmedEmail = email.trim();
   const emailValid = EMAIL_PATTERN.test(trimmedEmail);
-  const passwordValid = password.length >= (mode === 'signup' ? MIN_PASSWORD_LENGTH : 1);
+  // A new account needs a first name and a strong password typed twice.
+  const signupProblem = mode === 'signup' ? (nameProblem({ firstName, lastName, nickname: '' }) ?? newPasswordProblem(password, confirm)) : null;
+  const passwordValid = mode === 'signup' ? signupProblem === null : password.length > 0;
 
   async function attempt(kind: Exclude<Busy, null>, action: () => Promise<void>) {
     setBusy(kind);
@@ -67,8 +78,14 @@ export default function SignInScreen() {
         done();
         return;
       }
-      const { data, error } = await supabase.auth.signUp({ email: trimmedEmail, password });
+      const name = { firstName: firstName.trim(), lastName: lastName.trim(), nickname: '', useNickname: false };
+      const { data, error } = await supabase.auth.signUp({
+        email: trimmedEmail,
+        password,
+        options: { data: { first_name: name.firstName, last_name: name.lastName } },
+      });
       if (error) throw error;
+      await saveProfileName(db, name, { toAccount: false });
       if (data.session) {
         done();
       } else {
@@ -124,7 +141,7 @@ export default function SignInScreen() {
   }
 
   return (
-    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: t.background }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardView style={[styles.flex, { backgroundColor: t.background }]}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Card>
           <View style={styles.benefits}>
@@ -164,16 +181,22 @@ export default function SignInScreen() {
           value={mode}
           onChange={setMode}
         />
+        {mode === 'signup' && (
+          <View style={styles.names}>
+            <View style={styles.flex}>
+              <TextField label="First name" value={firstName} onChangeText={setFirstName} placeholder="Required" autoComplete="given-name" autoCapitalize="words" maxLength={40} />
+            </View>
+            <View style={styles.flex}>
+              <TextField label="Last name" value={lastName} onChangeText={setLastName} placeholder="Optional" autoComplete="family-name" autoCapitalize="words" maxLength={40} />
+            </View>
+          </View>
+        )}
         <TextField label="Email" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete="email" />
-        <TextField
-          label="Password"
-          value={password}
-          onChangeText={setPassword}
-          placeholder={mode === 'signup' ? `At least ${MIN_PASSWORD_LENGTH} characters` : 'Your password'}
-          secureTextEntry
-          autoComplete={mode === 'signup' ? 'new-password' : 'password'}
-          helper={mode === 'signup' && password.length > 0 && password.length < MIN_PASSWORD_LENGTH ? `${MIN_PASSWORD_LENGTH - password.length} more characters` : undefined}
-        />
+        {mode === 'signup' ? (
+          <NewPasswordFields password={password} confirm={confirm} onPassword={setPassword} onConfirm={setConfirm} />
+        ) : (
+          <TextField label="Password" value={password} onChangeText={setPassword} placeholder="Your password" secureTextEntry autoComplete="password" />
+        )}
         <Button
           title={mode === 'signin' ? 'Sign in' : 'Create account'}
           onPress={submitPassword}
@@ -182,15 +205,16 @@ export default function SignInScreen() {
         />
         <Button title="Email me a sign-in code instead" variant="ghost" onPress={sendCode} loading={busy === 'code'} disabled={!emailValid || busy !== null} />
         <Text variant="caption" tone="subtle" center>
-          Forgot your password? Sign in with an email code, then set a new one under Settings → your account.
+          Forgot your password? Sign in with an email code, then set a new one in your profile.
         </Text>
       </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardView>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  names: { flexDirection: 'row', gap: space.md },
   content: { padding: space.lg, gap: space.lg, paddingBottom: space.huge },
   benefits: { gap: space.md },
   benefit: { flexDirection: 'row', alignItems: 'center', gap: space.md },
