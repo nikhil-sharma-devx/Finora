@@ -6,8 +6,8 @@
  */
 import type { AffordabilityResult, Verdict } from './affordability';
 import { lastStatementDate, nextStatementDate, dueDateFor, daysBetween } from './credit-card';
-import type { IsoDate } from './dates';
-import { monthlyEmiMinor } from './emi';
+import { monthOf, type IsoDate, type MonthKey } from './dates';
+import { feeForInstalment, monthlyEmiMinor } from './emi';
 
 export const EMI_OPTION_TENURES = [3, 6, 9, 12, 18, 24] as const;
 
@@ -26,11 +26,20 @@ export interface CardForOption {
 }
 
 export interface MonthlyPicture {
-  /** Rent, bills, loan EMIs, card EMIs, SIPs...: recurring money going out each month. */
+  /** Rent, bills, loan EMIs, card EMIs, SIPs...: recurring money going out each month (this month's actual). */
   fixedCostsMinor: number;
   /** Typical monthly income; 0 when unknown. */
   incomeMinor: number;
+  /**
+   * Projected fixed cost for each of the next few months (this month first). Captures real
+   * variation — e.g. EMIs that start mid-tenure, loans that end, instalments the user changed —
+   * instead of a flat average. Falls back to a single-month entry when the detail isn't available.
+   */
+  fixedByMonth?: readonly { monthKey: MonthKey; fixedMinor: number }[];
 }
+
+/** How the processing fee on an EMI is settled. */
+export type EmiFeeMode = 'first' | 'spread';
 
 export interface OptionReason {
   severity: 'good' | 'warn' | 'bad';
@@ -50,6 +59,8 @@ export interface EmiPlan {
   tenureMonths: number;
   annualRateBp: number;
   processingFeeMinor: number;
+  /** When the processing fee is settled: with the first instalment, or spread across the tenure. */
+  feeMode: EmiFeeMode;
   monthlyMinor: number;
   totalInterestMinor: number;
   fixedBeforeMinor: number;
@@ -58,6 +69,12 @@ export interface EmiPlan {
   fixedRatioBefore: number | null;
   fixedRatioAfter: number | null;
   firstDueDate: IsoDate | null;
+  /**
+   * Per-month fixed cost breakdown while the EMI is running, so the user sees
+   * actual variation (first-month fee bump, EMIs that end mid-tenure, etc.)
+   * instead of just an average.
+   */
+  monthlyProjection: readonly { monthKey: MonthKey; fixedMinor: number; extraMinor: number }[];
 }
 
 export interface PayOption {
@@ -123,14 +140,38 @@ export function emiPlan(
   processingFeeMinor: number,
   monthly: MonthlyPicture,
   firstDueDate: IsoDate | null,
+  feeMode: EmiFeeMode = 'first',
 ): EmiPlan {
   const monthlyMinor = monthlyEmiMinor(amountMinor, annualRateBp, tenureMonths);
   const income = monthly.incomeMinor > 0 ? monthly.incomeMinor : null;
   const fixedAfter = monthly.fixedCostsMinor + monthlyMinor;
+
+  // Projected fixed cost each month over the tenure, following the real baseline where available.
+  // The first month also carries the processing fee (or 1/tenure of it, if spread).
+  const baseline =
+    monthly.fixedByMonth && monthly.fixedByMonth.length > 0
+      ? monthly.fixedByMonth
+      : [{ monthKey: firstDueDate ? monthOf(firstDueDate) : ('' as MonthKey), fixedMinor: monthly.fixedCostsMinor }];
+  const feeShape = { processingFeeMinor, processingFeeMode: feeMode, tenureMonths: Math.max(tenureMonths, 1) };
+  const startIndex = (() => {
+    if (!firstDueDate) return 0;
+    const target = monthOf(firstDueDate);
+    const i = baseline.findIndex((m) => m.monthKey === target);
+    return i >= 0 ? i : 0;
+  })();
+  const monthlyProjection: { monthKey: MonthKey; fixedMinor: number; extraMinor: number }[] = [];
+  for (let k = 0; k < tenureMonths; k++) {
+    const row = baseline[Math.min(startIndex + k, baseline.length - 1)];
+    const feeThisMonth = feeForInstalment(feeShape, k + 1);
+    const extra = monthlyMinor + feeThisMonth;
+    monthlyProjection.push({ monthKey: row.monthKey, fixedMinor: row.fixedMinor + extra, extraMinor: extra });
+  }
+
   return {
     tenureMonths,
     annualRateBp,
     processingFeeMinor,
+    feeMode,
     monthlyMinor,
     totalInterestMinor: Math.max(monthlyMinor * tenureMonths - amountMinor, 0),
     fixedBeforeMinor: monthly.fixedCostsMinor,
@@ -138,6 +179,7 @@ export function emiPlan(
     fixedRatioBefore: income ? monthly.fixedCostsMinor / income : null,
     fixedRatioAfter: income ? fixedAfter / income : null,
     firstDueDate,
+    monthlyProjection,
   };
 }
 
@@ -150,7 +192,7 @@ export interface PayOptionsInput {
   cashOn: (date: IsoDate, amountMinor: number) => AffordabilityResult;
   cards: readonly CardForOption[];
   monthly: MonthlyPicture;
-  emi: { tenureMonths: number; annualRateBp: number; processingFeeMinor: number };
+  emi: { tenureMonths: number; annualRateBp: number; processingFeeMinor: number; feeMode?: EmiFeeMode };
   money: Money;
   /** Formats a date for the sentences, e.g. "17 Jan". */
   day: (date: IsoDate) => string;
@@ -206,9 +248,17 @@ export function payOptions(input: PayOptionsInput): PayOption[] {
     });
 
     // On EMI: the whole amount still blocks the limit, but only the instalment is due each month.
-    const plan = emiPlan(amountMinor, input.emi.tenureMonths, input.emi.annualRateBp, input.emi.processingFeeMinor, input.monthly, due?.due ?? null);
+    const plan = emiPlan(
+      amountMinor,
+      input.emi.tenureMonths,
+      input.emi.annualRateBp,
+      input.emi.processingFeeMinor,
+      input.monthly,
+      due?.due ?? null,
+      input.emi.feeMode ?? 'first',
+    );
     const emiReasons: OptionReason[] = [...limitReasons(use, card, amountMinor, money)];
-    const firstPayment = plan.monthlyMinor + plan.processingFeeMinor;
+    const firstPayment = plan.monthlyProjection[0]?.extraMinor ?? plan.monthlyMinor + plan.processingFeeMinor;
     emiReasons.push(...cashReasons(input.cashOn(payDate, firstPayment), money, 'The first instalment'));
     if (plan.fixedRatioAfter !== null && plan.fixedRatioBefore !== null) {
       const pct = (r: number) => `${Math.round(r * 100)}%`;

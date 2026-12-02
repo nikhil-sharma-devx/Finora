@@ -11,6 +11,7 @@ import { nextStatementDate } from '@/domain/credit-card';
 import { formatDay, todayIso, type IsoDate } from '@/domain/dates';
 import { EMI_TENURES, emiProgress, firstBillDateFor, validateEmi, type CardEmi } from '@/domain/emi';
 import { currencySymbol, formatMinor, minorToPlain, parseAmountToMinor } from '@/domain/money';
+import type { EmiFeeMode } from '@/domain/pay-options';
 import type { AccountWithBalance } from '@/domain/types';
 import { useSettings } from '@/features/settings/settings-context';
 import { KeyboardView } from '@/ui/keyboard-view';
@@ -50,6 +51,7 @@ export default function EmiFormScreen() {
   const [tenureText, setTenureText] = useState('');
   const [rateText, setRateText] = useState('');
   const [feeText, setFeeText] = useState('');
+  const [feeMode, setFeeMode] = useState<EmiFeeMode>('first');
   const [firstBill, setFirstBill] = useState<IsoDate | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -73,6 +75,7 @@ export default function EmiFormScreen() {
         if (!(EMI_TENURES as readonly number[]).includes(emi.tenureMonths)) setTenureText(String(emi.tenureMonths));
         setRateText(emi.annualRateBp ? String(emi.annualRateBp / 100) : '');
         setFeeText(emi.processingFeeMinor ? minorToPlain(emi.processingFeeMinor) : '');
+        setFeeMode(emi.processingFeeMode);
         setFirstBill(emi.firstBillDate);
       } else if (tx && account?.statementDay) {
         setName(tx.note || 'Purchase');
@@ -114,6 +117,7 @@ export default function EmiFormScreen() {
             tenureMonths,
             annualRateBp: annualRateBp ?? 0,
             processingFeeMinor: feeMinor,
+            processingFeeMode: feeMode,
             firstBillDate: firstBill,
             startDate,
             purchaseTxId: null,
@@ -149,6 +153,7 @@ export default function EmiFormScreen() {
           tenureMonths,
           annualRateBp: annualRateBp ?? 0,
           processingFeeMinor: feeMinor,
+          processingFeeMode: feeMode,
           firstBillDate: firstBill,
           startDate,
           purchaseTxId: purchase?.id ?? null,
@@ -240,7 +245,20 @@ export default function EmiFormScreen() {
           maxLength={5}
         />
         {!running && (
-          <TextField label="Processing fee (optional)" prefix={currencySymbol(currency)} value={feeText} onChangeText={setFeeText} placeholder="0" keyboardType="decimal-pad" />
+          <>
+            <TextField label="Processing fee (optional)" prefix={currencySymbol(currency)} value={feeText} onChangeText={setFeeText} placeholder="0" keyboardType="decimal-pad" />
+            {feeMinor > 0 && (
+              <>
+                <Text variant="caption" tone="muted">
+                  Processing fee charged
+                </Text>
+                <View style={styles.chips}>
+                  <Chip label="With first EMI" selected={feeMode === 'first'} onPress={() => setFeeMode('first')} />
+                  <Chip label="Spread across tenure" selected={feeMode === 'spread'} onPress={() => setFeeMode('spread')} />
+                </View>
+              </>
+            )}
+          </>
         )}
         <Text variant="caption" tone="muted">
           {running ? 'Next instalment is billed on' : 'First instalment is billed on'}
@@ -259,7 +277,11 @@ export default function EmiFormScreen() {
             <Text tone="muted">
               {tenureMonths} instalments, the last billed on {formatDay(preview.lastBillDate)}.
               {preview.totalInterestMinor > 0 ? ` Interest in total: ${formatMinor(preview.totalInterestMinor, currency)}.` : ' No interest.'}
-              {feeMinor > 0 ? ` Processing fee ${formatMinor(feeMinor, currency)} with the first instalment.` : ''}
+              {feeMinor > 0
+                ? feeMode === 'spread'
+                  ? ` Processing fee ${formatMinor(feeMinor, currency)} spread across ${tenureMonths} instalments.`
+                  : ` Processing fee ${formatMinor(feeMinor, currency)} with the first instalment, so the first bill is ${formatMinor(preview.monthlyMinor + feeMinor, currency)}.`
+                : ''}
             </Text>
             <Text variant="caption" tone="subtle">
               Finora reminds you when the last instalment is billed. After that the EMI is kept as a past record.

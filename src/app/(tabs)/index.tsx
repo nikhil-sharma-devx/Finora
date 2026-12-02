@@ -1,7 +1,7 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AccountBadge, BillStatusPill, TransactionRow } from '@/components/finance';
 import { accountLabel, isCreditCard, netWorth, outstandingMinor } from '@/domain/accounts';
@@ -18,9 +18,18 @@ import { useHomeData } from '@/features/home/use-home-data';
 import { BucketCard } from '@/features/insights/bucket-card';
 import { signed } from '@/features/insights/format';
 import { Columns } from '@/features/insights/ui';
-import { useFormatMoney } from '@/features/privacy/privacy';
+import { useFormatMoney, usePrivacy } from '@/features/privacy/privacy';
 import { HeaderActions } from '@/features/privacy/privacy-toggle';
+import { InHandCard } from '@/features/payday/in-hand-card';
+import { ToolNudges } from '@/features/tools/home-nudges';
+import { afterSave, saveMessage } from '@/features/quick-add/after-save';
+import { getUndoableRecent, repeatLast } from '@/features/quick-add/last-transaction';
+import { QuickCashSheet } from '@/features/quick-add/quick-cash-sheet';
+import { useShake } from '@/features/quick-add/use-shake';
 import { useSettings } from '@/features/settings/settings-context';
+import { deleteTransaction, restoreTransaction } from '@/db/repository';
+import { StreakBadge } from '@/features/streak/streak-badge';
+import { CapsCard } from '@/features/weekly-caps/caps-card';
 import { useLiveQuery } from '@/lib/use-live-query';
 import { Donut } from '@/ui/donut';
 import { Icon, type IconName } from '@/ui/icon';
@@ -56,7 +65,22 @@ export default function HomeScreen() {
   const { currency } = useSettings();
   const format = useFormatMoney();
   const money = (minor: number) => format(minor, currency);
+  // Deep-link params from the widget's Cash and Repeat tiles.
+  const params = useLocalSearchParams<{ quickCash?: string; quickRepeat?: string }>();
   const [month, setMonth] = useState(currentPeriod);
+  const [quickCashOpen, setQuickCashOpen] = useState(false);
+  const { toggle: togglePrivacy } = usePrivacy();
+  /** Double-tap detection on the "This month" title — faster than reaching for the eye icon. */
+  const lastTapAt = useRef(0);
+  function onTitleTap() {
+    const now = Date.now();
+    if (now - lastTapAt.current < 320) {
+      togglePrivacy();
+      lastTapAt.current = 0;
+    } else {
+      lastTapAt.current = now;
+    }
+  }
   const { data, error } = useHomeData(month);
   const name = useDisplayName();
   const { data: layout } = useLiveQuery(loadHomeLayout, []);
@@ -72,12 +96,74 @@ export default function HomeScreen() {
   const otherTotal = (data?.summary.byCategory.slice(TOP_CATEGORIES) ?? []).reduce((s, c) => s + c.totalMinor, 0);
   const worth = netWorth(data?.accounts ?? [], data?.loanDebtMinor ?? 0);
 
+  // "Repeat last" clones the most recent non-transfer transaction with today's
+  // date. The toast gives an Undo so a mis-tap is harmless, and a milestone
+  // (7/30/100-day streak etc.) gets celebrated inline.
+  // Opens the cash sheet / triggers repeat when the widget deep-link lands.
+  // We clear the param after acting so a subsequent navigation (swipe tabs,
+  // come back) doesn't trigger again.
+  const didActOnDeepLink = useRef({ quickCash: false, quickRepeat: false });
+  useEffect(() => {
+    if (params.quickCash === '1' && !didActOnDeepLink.current.quickCash) {
+      didActOnDeepLink.current.quickCash = true;
+      setQuickCashOpen(true);
+      router.setParams({ quickCash: undefined });
+    }
+    if (params.quickRepeat === '1' && !didActOnDeepLink.current.quickRepeat) {
+      didActOnDeepLink.current.quickRepeat = true;
+      router.setParams({ quickRepeat: undefined });
+      void onRepeatLast();
+    }
+    // onRepeatLast is stable enough for this one-shot trigger — recreating it per
+    // render would re-enter the effect on every param change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.quickCash, params.quickRepeat]);
+
+  // Shake the phone within 15 seconds of saving a transaction to undo it.
+  // We pause the sensor while the cash sheet is open — the user's hand tapping
+  // Save on a phone can momentarily cross the shake threshold otherwise.
+  useShake(
+    () => {
+      void (async () => {
+        const recent = await getUndoableRecent(db);
+        if (!recent) return;
+        await deleteTransaction(db, recent.id);
+        toast({
+          message: 'Last entry undone',
+          action: { label: 'Redo', onPress: () => void restoreTransaction(db, recent.id) },
+        });
+      })();
+    },
+    { enabled: !quickCashOpen },
+  );
+
+  async function onRepeatLast() {
+    try {
+      const result = await repeatLast(db);
+      if (!result) {
+        toast({ message: 'No past entry to repeat yet. Add one first.', tone: 'info' });
+        return;
+      }
+      const after = await afterSave(db, { amountMinor: result.tx.amountMinor, kind: result.tx.kind, currency });
+      const label = result.tx.note || (result.tx.kind === 'income' ? 'Income' : 'Expense');
+      toast({
+        message: saveMessage(`Repeated: ${label} · ${money(result.tx.amountMinor)}`, after),
+        action: { label: 'Undo', onPress: () => void deleteTransaction(db, result.id) },
+      });
+    } catch (e) {
+      Alert.alert('Could not repeat', e instanceof Error ? e.message : String(e));
+    }
+  }
+
   const quickActions: { icon: IconName; label: string; a11y: string; onPress: () => void }[] = [
+    { icon: 'banknote', label: 'Cash', a11y: 'Quick cash spend', onPress: () => setQuickCashOpen(true) },
+    { icon: 'history', label: 'Repeat', a11y: 'Repeat last entry', onPress: () => void onRepeatLast() },
     { icon: 'arrow-up-right', label: 'Expense', a11y: 'Add expense', onPress: () => router.push('/transaction') },
     { icon: 'arrow-down-left', label: 'Income', a11y: 'Add income', onPress: () => router.push({ pathname: '/transaction', params: { kind: 'income' } }) },
     { icon: 'arrow-left-right', label: 'Transfer', a11y: 'Add transfer', onPress: () => router.push({ pathname: '/transaction', params: { kind: 'transfer' } }) },
     { icon: 'users', label: 'Split', a11y: 'Split a bill', onPress: () => router.push('/split-form') },
     { icon: 'file-up', label: 'Import', a11y: 'Import a statement', onPress: () => router.push('/import') },
+    { icon: 'lightbulb', label: 'Tools', a11y: 'Open tools', onPress: () => router.push('/tools' as Href) },
   ];
 
   const tools: { icon: IconName; title: string; subtitle: string; color: string; onPress: () => void }[] = [
@@ -149,8 +235,10 @@ export default function HomeScreen() {
     </View>
   );
 
+  // With 7 shortcuts the row is scrollable: Cash and Repeat come first because
+  // they're the most frequent actions for a daily user.
   const actions = (
-    <View style={styles.actions}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.actions}>
       {quickActions.map((a) => (
         <Pressable
           key={a.label}
@@ -164,7 +252,7 @@ export default function HomeScreen() {
           <Text variant="caption">{a.label}</Text>
         </Pressable>
       ))}
-    </View>
+    </ScrollView>
   );
 
   const toolRow = (
@@ -418,6 +506,8 @@ export default function HomeScreen() {
     salary: isCurrent ? <SalaryPlanCard currency={currency} /> : null,
     actions,
     tools: toolRow,
+    inhand: isCurrent ? <InHandCard currency={currency} /> : null,
+    caps: isCurrent ? <CapsCard currency={currency} /> : null,
     upcoming,
     insights,
     buckets,
@@ -444,10 +534,19 @@ export default function HomeScreen() {
       <Screen tabBar>
         <View style={styles.header}>
           <View style={styles.flex}>
-            <Text variant="caption" tone="muted">
-              {greeting(name)}
-            </Text>
-            <Text variant="title">{isCurrent ? 'This month' : formatPeriod(month)}</Text>
+            <View style={styles.greetingRow}>
+              <Text variant="caption" tone="muted" style={styles.flex}>
+                {greeting(name)}
+              </Text>
+              <StreakBadge />
+            </View>
+            <Pressable
+              onPress={onTitleTap}
+              accessibilityRole="button"
+              accessibilityHint="Double-tap to hide or show amounts"
+              hitSlop={8}>
+              <Text variant="title">{isCurrent ? 'This month' : formatPeriod(month)}</Text>
+            </Pressable>
           </View>
           <HeaderActions>
             <IconButton icon="chevron-left" label="Previous month" onPress={() => setMonth(shiftMonth(month, -1))} />
@@ -461,9 +560,12 @@ export default function HomeScreen() {
           </Card>
         )}
 
+        {isCurrent && <ToolNudges />}
+
         <Columns left={<>{hero}{left}</>} right={<>{right}{addAccounts}</>} />
       </Screen>
       <Fab label="Add transaction" onPress={() => router.push('/transaction')} />
+      <QuickCashSheet visible={quickCashOpen} onClose={() => setQuickCashOpen(false)} />
     </View>
   );
 }
@@ -472,13 +574,14 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   section: { gap: space.lg },
   header: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingTop: space.sm },
+  greetingRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   hero: { borderRadius: radius.xl, padding: space.xl, gap: space.xs },
   heroHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   changeRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   heroDivider: { height: StyleSheet.hairlineWidth, opacity: 0.4, marginVertical: space.md },
   heroStats: { flexDirection: 'row', gap: space.lg },
-  actions: { flexDirection: 'row', justifyContent: 'space-between' },
-  action: { alignItems: 'center', gap: space.xs + 2, flex: 1 },
+  actions: { flexDirection: 'row', gap: space.lg, paddingRight: space.lg },
+  action: { alignItems: 'center', gap: space.xs + 2, width: 64 },
   actionIcon: { width: 52, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },
   tools: { flexDirection: 'row', gap: space.sm },
   tool: { flex: 1, padding: space.md, gap: space.sm, minWidth: 0 },

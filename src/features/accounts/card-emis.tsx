@@ -54,7 +54,7 @@ export function CardEmiSection({
               {i > 0 && <Divider />}
               <ListRow
                 title={emi.name}
-                subtitle={`${formatMoney(p.monthlyMinor, currency)}/month · ${p.billedCount} of ${emi.tenureMonths} billed${
+                subtitle={`${formatMoney(p.nextDueMinor ?? p.monthlyMinor, currency)} next · ${p.billedCount} of ${emi.tenureMonths} billed${
                   p.nextBillDate ? ` · next ${formatDay(p.nextBillDate)}` : ''
                 }`}
                 right={

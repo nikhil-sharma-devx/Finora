@@ -70,7 +70,12 @@ export function useAffordData(date: IsoDate) {
         liquidBalanceMinor: ctx.liquidBalanceMinor,
         upcoming,
         cards,
-        monthly: { fixedCostsMinor: monthly.fixedCostsMinor, incomeMinor: monthly.incomeMinor },
+        monthly: {
+          // Next month's full bill (fee-bearing first EMIs, changed instalments and all), not an average or this month's remainder.
+          fixedCostsMinor: monthly.fixedByMonth?.[1]?.fixedMinor ?? monthly.fixedCostsMinor,
+          incomeMinor: monthly.incomeMinor,
+          fixedByMonth: monthly.fixedByMonth,
+        },
         typicalMonthlySpendMinor: active.length ? Math.round(active.reduce((s, h) => s + h.expenseMinor, 0) / active.length) : summary.expenseMinor,
       };
     },

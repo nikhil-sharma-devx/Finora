@@ -378,11 +378,12 @@ export async function getCurrentCycle(
   const start = addDays(lastStatementDate(today, card.statementDay), 1);
   const closesOn = nextStatementDate(today, card.statementDay);
   const row = await db.getFirstAsync<{ total: number | null }>(
-    `SELECT SUM(amount_minor) AS total FROM transactions
-     WHERE deleted_at IS NULL AND account_id = ? AND kind IN ('expense', 'transfer') AND occurred_on >= ?`,
-    [card.id, start],
+    // Refunds and cashback on the card (income) reduce what is owed; future-dated entries are not spent yet.
+    `SELECT SUM(CASE WHEN kind = 'income' THEN -amount_minor ELSE amount_minor END) AS total FROM transactions
+     WHERE deleted_at IS NULL AND account_id = ? AND kind IN ('expense', 'transfer', 'income') AND occurred_on >= ? AND occurred_on <= ?`,
+    [card.id, start, today],
   );
-  return { start, closesOn, spentMinor: row?.total ?? 0 };
+  return { start, closesOn, spentMinor: Math.max(row?.total ?? 0, 0) };
 }
 
 /** Saves the bill amount (and minimum due) exactly as printed on the bank's statement. Null clears it. */

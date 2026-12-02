@@ -18,7 +18,7 @@ import {
 } from '@/domain/cash-flow';
 import { cycleContaining, dueDateFor, lastStatementDate, nextStatementDate } from '@/domain/credit-card';
 import { addDays, type IsoDate } from '@/domain/dates';
-import { emiSchedule } from '@/domain/emi';
+import { emiSchedule, feeForInstalment } from '@/domain/emi';
 import type { AccountWithBalance, Category, TxKind } from '@/domain/types';
 
 /** Accounts and schedules needed to project cash flow. */
@@ -71,13 +71,18 @@ function cardEstimate(db: SQLiteDatabase, ctx: CashContext, card: AccountWithBal
   let pending = cache.get(card.id);
   if (!pending) {
     pending = (async () => {
-      const [transactions, first] = await Promise.all([
+      const [allTransactions, first, emis] = await Promise.all([
         searchTransactions(db, { accountId: card.id, start: addDays(ctx.today, -HISTORY_DAYS), end: ctx.today, limit: 5000 }),
         db.getFirstAsync<{ first: string | null }>(
           `SELECT MIN(occurred_on) AS first FROM transactions WHERE deleted_at IS NULL AND (account_id = ? OR to_account_id = ?)`,
           [card.id, card.id],
         ),
+        listEmis(db, card.id),
       ]);
+      // Card EMIs are known amounts added separately: leave out the converted purchase and the interest, fee and
+      // instalment charges Finora records for them, or every projected bill would count them twice.
+      const emiPurchases = new Set(emis.map((e) => e.purchaseTxId).filter((id): id is string => !!id));
+      const transactions = allTransactions.filter((tx) => !emiPurchases.has(tx.id) && !tx.dedupeKey?.startsWith('emi-'));
       // History is complete from the cycle of the first recorded transaction, or from the day after the
       // balance was entered if that is earlier (an unused card then has real zero-spend cycles).
       const candidates: IsoDate[] = [];
@@ -134,6 +139,7 @@ export async function loadProjectedEvents(
         dueDate: dueDateFor(statement, card.statementDay, card.dueDay),
         remainingMinor: soFarMinor,
         estimate: true,
+        key: 'sofar',
       });
     }
     // Card EMI instalments not billed yet, each on the bill that will charge it (known amounts, not estimates).
@@ -147,7 +153,8 @@ export async function loadProjectedEvents(
           cardId: card.id,
           label: `${emi.name} EMI (${row.number}/${emi.tenureMonths})`,
           dueDate,
-          remainingMinor: row.emiMinor + (row.number === 1 ? emi.processingFeeMinor : 0),
+          remainingMinor: row.emiMinor + feeForInstalment(emi, row.number),
+          key: `emi:${emi.id}:${row.number}`,
         });
       }
     }

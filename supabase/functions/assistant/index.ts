@@ -17,6 +17,13 @@ import { callGemini } from '../_shared/gemini.ts';
 import {
   AGGREGATES,
   DEFAULT_MODEL,
+  FLAVOUR_INSTRUCTIONS,
+  FLAVOUR_KINDS,
+  FLAVOUR_LANGUAGES,
+  FLAVOUR_SCHEMA,
+  FLAVOUR_TEMPERATURE,
+  flavourParts,
+  MAX_FLAVOUR_LINES,
   geminiAudioType,
   geminiBody,
   GROUP_BYS,
@@ -158,7 +165,14 @@ function sanitizeFilter(raw: unknown, ctx: Context) {
 
 class UpstreamError extends Error {}
 
-async function askGemini(admin: SupabaseClient, userId: string, instructions: string, parts: unknown[], schema: unknown): Promise<unknown> {
+async function askGemini(
+  admin: SupabaseClient,
+  userId: string,
+  instructions: string,
+  parts: unknown[],
+  schema: unknown,
+  temperature = 0,
+): Promise<unknown> {
   // `||`, not `??`: an empty GEMINI_MODEL secret means "use the default".
   const model = Deno.env.get('GEMINI_MODEL') || DEFAULT_MODEL;
   let response: Response;
@@ -168,7 +182,7 @@ async function askGemini(admin: SupabaseClient, userId: string, instructions: st
     ({ response, keyOwner } = await callGemini(
       { admin, userId, serverKey: Deno.env.get('GEMINI_API_KEY'), fetch },
       `models/${encodeURIComponent(model)}:generateContent`,
-      JSON.stringify(geminiBody(instructions, parts, schema)),
+      JSON.stringify(geminiBody(instructions, parts, schema, temperature)),
       AbortSignal.timeout(30_000),
     ));
   } catch (e) {
@@ -218,6 +232,37 @@ Deno.serve(async (req) => {
   }
   if (!isObject(body)) return json({ error: 'Body must be a JSON object' }, 400);
 
+  // Playful text needs no transactions, categories or accounts, so it is handled before the context check.
+  // Facts are limited to numbers and booleans: nothing a user wrote (merchants, notes) can reach Gemini here.
+  if (body.mode === 'flavour') {
+    const kind = FLAVOUR_KINDS.find((k) => k === body.kind);
+    const language = FLAVOUR_LANGUAGES.find((l) => l === body.language);
+    const count = typeof body.count === 'number' && Number.isInteger(body.count) && body.count >= 1 && body.count <= MAX_FLAVOUR_LINES ? body.count : 1;
+    if (!kind || !language) return json({ error: 'kind and language are required' }, 400);
+    const facts: Record<string, number | boolean> = {};
+    if (body.facts !== undefined) {
+      if (!isObject(body.facts) || Object.keys(body.facts).length > 12) return json({ error: 'facts must be a small object' }, 400);
+      for (const [key, value] of Object.entries(body.facts)) {
+        const ok = typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) < 1e6);
+        if (!/^[A-Za-z]{1,24}$/.test(key) || !ok) return json({ error: 'facts hold only numbers and yes/no values' }, 400);
+        facts[key] = value as number | boolean;
+      }
+    }
+    try {
+      const answer = await askGemini(admin, user.id, FLAVOUR_INSTRUCTIONS, flavourParts(kind, language, facts, count), FLAVOUR_SCHEMA, FLAVOUR_TEMPERATURE);
+      const lines = (isObject(answer) && Array.isArray(answer.lines) ? answer.lines : [])
+        .filter((l): l is string => typeof l === 'string')
+        .map((l) => cleanName(l).slice(0, 160))
+        .filter((l) => l !== '')
+        .slice(0, count);
+      if (lines.length === 0) return json({ error: 'The assistant returned an unexpected answer.' }, 502);
+      return json({ lines });
+    } catch (e) {
+      if (e instanceof Error && e.message === 'not-configured') return json({ error: 'The assistant is not configured' }, 503);
+      return json({ error: 'The assistant is unavailable right now. Please try again later.' }, 502);
+    }
+  }
+
   const ctx = parseContext(body.context);
   if (!ctx) {
     return json({ error: `context must have today, currency, 1-${MAX_CATEGORIES} categories and up to ${MAX_ACCOUNTS} accounts with short names` }, 400);
@@ -257,7 +302,7 @@ Deno.serve(async (req) => {
       return json({ filter });
     }
 
-    return json({ error: 'mode must be "voice" or "query"' }, 400);
+    return json({ error: 'mode must be "voice", "query" or "flavour"' }, 400);
   } catch (e) {
     if (e instanceof Error && e.message === 'not-configured') return json({ error: 'The assistant is not configured' }, 503);
     return json({ error: 'The assistant is unavailable right now. Please try again later.' }, 502);

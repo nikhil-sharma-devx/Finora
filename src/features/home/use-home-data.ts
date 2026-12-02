@@ -4,6 +4,7 @@ import { listLoans, listRecurring, loanInstalmentAmounts, upcomingOccurrences, t
 import { getMonthSummary, listCategories, listTransactions, type MonthSummary } from '@/db/repository';
 import { isCreditCard } from '@/domain/accounts';
 import { bucketSplit, type BucketSplit } from '@/domain/buckets';
+import { daysBetween } from '@/domain/credit-card';
 import { addDays, currentPeriod, periodRange, shiftMonth, todayIso, type MonthKey } from '@/domain/dates';
 import { buildInsights, countNoSpendDays, monthEndForecast, type Insight } from '@/domain/insights';
 import type { AccountWithBalance, Category, Transaction } from '@/domain/types';
@@ -53,14 +54,15 @@ export function useHomeData(month: MonthKey) {
         .sort((a, b) => a.bill.dueDate.localeCompare(b.bill.dueDate));
 
       const { start, end } = periodRange(month);
-      const dayOfMonth = isCurrent ? Number(today.slice(8)) : Number(end.slice(8));
+      // Days into the money month (it may start after the 1st) and how many it has.
+      const dayOfMonth = daysBetween(start, isCurrent ? today : end) + 1;
       const insights = buildInsights({
         thisMonth: summary.byCategory,
         previousMonths: history.map((h) => h.byCategory),
         spentMinor: summary.expenseMinor,
         previousTotalsMinor: history.map((h) => h.expenseMinor),
         dayOfMonth,
-        daysInMonth: Number(end.slice(8)),
+        daysInMonth: daysBetween(start, end) + 1,
         noSpendDays: countNoSpendDays(monthTx.filter((t) => t.kind === 'expense').map((t) => t.occurredOn), start, isCurrent ? today : end),
       });
 
@@ -68,7 +70,10 @@ export function useHomeData(month: MonthKey) {
       const amountFor = await loanInstalmentAmounts(db, today);
       let forecastMinor: number | null = null;
       if (isCurrent && accounts.some((a) => !isCreditCard(a))) {
-        const remaining = upcomingOccurrences(rules, today, end, amountFor).filter((u) => u.date > today);
+        const remaining = upcomingOccurrences(rules, today, end, amountFor).filter(
+          // Reminders due today or overdue have not left the balance yet.
+          (u) => u.date > today || (u.rule.mode === 'remind' && (u.overdue || u.date === today)),
+        );
         forecastMinor = monthEndForecast({
           liquidMinor: accounts.filter((a) => !isCreditCard(a)).reduce((s, a) => s + a.balanceMinor, 0),
           upcomingIncomeMinor: remaining.filter((u) => u.rule.kind === 'income').reduce((s, u) => s + u.amountMinor, 0),

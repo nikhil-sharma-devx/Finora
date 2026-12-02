@@ -20,13 +20,15 @@ import { learnCategory, learnedCategory, loadCategoryRules } from '@/db/planning
 import type { Template } from '@/db/templates-repository';
 import { accountLabel } from '@/domain/accounts';
 import { OTHER_EXPENSE_ID, OTHER_INCOME_ID, suggestCategoryId } from '@/domain/categories';
-import { todayIso } from '@/domain/dates';
+import { nowIstTime, todayIso } from '@/domain/dates';
 import { currencySymbol, minorToPlain, parseAmountToMinor } from '@/domain/money';
 import type { Account, Category, TxKind } from '@/domain/types';
 import { useAiGate } from '@/features/ask/ai-gate';
 import { buildAssistantContext } from '@/features/ask/assistant-context';
 import { checkBudgetAlerts } from '@/features/budgets/budget-alerts';
 import { confirmCapture } from '@/features/capture/captures-repository';
+import { afterSave, saveMessage } from '@/features/quick-add/after-save';
+import { scanReceipt } from '@/features/quick-add/receipt-ocr';
 import { maybeAskForReview } from '@/features/review/ask-for-review';
 import { useSettings } from '@/features/settings/settings-context';
 import { SaveTemplateSheet } from '@/features/templates/save-template-sheet';
@@ -38,8 +40,9 @@ import { VoiceSheet } from '@/features/voice/voice-sheet';
 import { KeyboardView } from '@/ui/keyboard-view';
 import { useDiscardGuard } from '@/ui/use-discard-guard';
 import { DateField } from '@/ui/date-field';
+import { TimeField } from '@/ui/time-field';
 import { Icon } from '@/ui/icon';
-import { Button, Card, ListRow, Segmented, Skeleton, Text, TextField } from '@/ui/primitives';
+import { Button, Card, IconButton, ListRow, Segmented, Skeleton, Text, TextField } from '@/ui/primitives';
 import { radius, space, useTheme } from '@/ui/theme';
 import { useToast } from '@/ui/toast';
 
@@ -84,6 +87,8 @@ export default function TransactionEditorScreen() {
   const [accountId, setAccountId] = useState<string | null>(params.accountId ?? null);
   const [toAccountId, setToAccountId] = useState<string | null>(params.toAccountId ?? null);
   const [occurredOn, setOccurredOn] = useState(todayIso);
+  /** Time of day in IST; a new entry starts at "now". Null = no time recorded. */
+  const [occurredTime, setOccurredTime] = useState<string | null>(() => (params.id ? null : nowIstTime()));
   const [note, setNote] = useState(params.note ?? '');
   /** A new card purchase bought on EMI: after saving, the EMI is set up next. */
   const [onEmi, setOnEmi] = useState(params.emi === '1');
@@ -116,6 +121,7 @@ export default function TransactionEditorScreen() {
     setKind(d.kind);
     setAmountText(d.amountMinor !== null ? minorToPlain(d.amountMinor) : '');
     setOccurredOn(d.occurredOn);
+    setOccurredTime(d.occurredOn === todayIso() ? nowIstTime() : null);
     setNote(d.note);
     setTouched(false);
     setCategoryChosen(false);
@@ -156,6 +162,7 @@ export default function TransactionEditorScreen() {
         setAccountId(existing.accountId);
         setToAccountId(existing.toAccountId);
         setOccurredOn(existing.occurredOn);
+        setOccurredTime(existing.occurredTime);
         setNote(existing.note);
       } else {
         // New entries default to the account used last time.
@@ -229,6 +236,37 @@ export default function TransactionEditorScreen() {
     setVoiceOpen(true);
   }
 
+  /**
+   * Scan a receipt: pick camera or gallery, run ML Kit on the image, prefill
+   * amount + date + note from the parse. The user still edits and saves — we
+   * never auto-save OCR results, since the parse can be off on crumpled slips.
+   */
+  function startScan() {
+    Alert.alert('Scan a receipt', 'Pick a photo source.', [
+      { text: 'Camera', onPress: () => void runScan('camera') },
+      { text: 'Gallery', onPress: () => void runScan('library') },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }
+  async function runScan(source: 'camera' | 'library') {
+    try {
+      const draft = await scanReceipt(source);
+      if (!draft) return; // cancelled picker
+      if (draft.amountMinor !== null) setAmountText(minorToPlain(draft.amountMinor));
+      if (draft.occurredOn) setOccurredOn(draft.occurredOn);
+      if (draft.merchant) changeNote(draft.merchant);
+      toast({
+        message:
+          draft.amountMinor === null
+            ? 'Couldn’t find a total — enter the amount yourself.'
+            : 'Filled in from receipt. Check, then save.',
+        tone: draft.amountMinor === null ? 'error' : 'info',
+      });
+    } catch (e) {
+      Alert.alert('Could not scan', e instanceof Error ? e.message : String(e));
+    }
+  }
+
   function receiveDrafts(drafts: TxDraft[], heardText: string) {
     setVoiceOpen(false);
     setQueue(drafts);
@@ -287,6 +325,7 @@ export default function TransactionEditorScreen() {
         toAccountId: kind === 'transfer' ? toAccountId : null,
         note: note.trim(),
         occurredOn,
+        occurredTime,
       };
       let savedId = id;
       if (id) await updateTransaction(db, id, input);
@@ -295,7 +334,10 @@ export default function TransactionEditorScreen() {
       if (kind !== 'transfer' && accountId) await setSetting(db, LAST_ACCOUNT_KEY, accountId);
       if (kind !== 'transfer' && categoryChosen && categoryId && note.trim()) await learnCategory(db, note, kind, categoryId);
       if (kind === 'expense') await checkBudgetAlerts(db, currency);
-      const message = id ? 'Changes saved' : `${KIND_LABEL[kind]} added`;
+      // Haptic, streak and roast only on a brand-new entry: an edit is not a moment to celebrate.
+      const message = id
+        ? 'Changes saved'
+        : saveMessage(`${KIND_LABEL[kind]} added`, await afterSave(db, { amountMinor: input.amountMinor, kind, currency }));
       if (queue.length > 1) {
         setSaving(false);
         advance(message);
@@ -350,7 +392,14 @@ export default function TransactionEditorScreen() {
       <Stack.Screen
         options={{
           title,
-          headerRight: !id ? () => <VoiceButton onPress={() => void startVoice()} size={36} variant="plain" /> : undefined,
+          headerRight: !id
+            ? () => (
+                <View style={styles.headerActions}>
+                  <IconButton icon="camera" label="Scan a receipt" onPress={startScan} size={36} />
+                  <VoiceButton onPress={() => void startVoice()} size={36} variant="plain" />
+                </View>
+              )
+            : undefined,
         }}
       />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -452,6 +501,7 @@ export default function TransactionEditorScreen() {
         )}
 
         <DateField label="Date" value={occurredOn} onChange={setOccurredOn} />
+        <TimeField label="Time (IST)" value={occurredTime} onChange={setOccurredTime} />
 
         <TextField
           label="Note"
@@ -500,4 +550,5 @@ const styles = StyleSheet.create({
   sideButton: { paddingHorizontal: space.lg },
   heard: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, padding: space.md, borderRadius: radius.md },
   templateButton: { alignSelf: 'center' },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
 });

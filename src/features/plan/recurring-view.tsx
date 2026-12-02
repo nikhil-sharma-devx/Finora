@@ -4,7 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { CategoryBadge, TRANSFER_BADGE_COLOR } from '@/components/finance';
 import { listAccounts } from '@/db/accounts-repository';
 import { listEmis } from '@/db/emi-repository';
-import { listRecurring } from '@/db/planning-repository';
+import { listRecurring, loanInstalmentAmounts } from '@/db/planning-repository';
 import { listCategories } from '@/db/repository';
 import { formatDay, todayIso } from '@/domain/dates';
 import { emiProgress, type CardEmi, type EmiProgress } from '@/domain/emi';
@@ -20,12 +20,15 @@ export function RecurringView() {
   const { currency } = useSettings();
   const { data } = useLiveQuery(async (db) => {
     const today = todayIso();
-    const [rules, categories, emis, accounts] = await Promise.all([
+    const [rules, categories, emis, accounts, amountFor] = await Promise.all([
       listRecurring(db),
       listCategories(db, { includeArchived: true }),
       listEmis(db),
       listAccounts(db, today),
+      loanInstalmentAmounts(db, today),
     ]);
+    // What each rule's next occurrence really costs (a loan's first EMI carries its processing fee).
+    const nextAmounts = new Map(rules.map((r) => [r.id, r.nextDue ? amountFor(r, r.nextDue) : r.amountMinor]));
     const cards = new Map(accounts.map((a) => [a.id, a]));
     // Each card EMI with its progress (cards without a bill date cannot schedule instalments).
     const cardEmis: { emi: CardEmi; p: EmiProgress; card: string }[] = [];
@@ -34,7 +37,7 @@ export function RecurringView() {
       if (!card?.statementDay) continue;
       cardEmis.push({ emi, p: emiProgress(emi, card.statementDay, today), card: card.name });
     }
-    return { rules, categories: new Map(categories.map((c) => [c.id, c])), cardEmis };
+    return { rules, nextAmounts, categories: new Map(categories.map((c) => [c.id, c])), cardEmis };
   }, []);
 
   if (!data) return <Skeleton height={200} radius={radius.lg} />;
@@ -75,7 +78,7 @@ export function RecurringView() {
         right={
           <View style={styles.right}>
             <Text variant="bodyStrong" tabular>
-              {formatMinor(p.monthlyMinor, currency)}
+              {formatMinor(p.nextDueMinor ?? p.monthlyMinor, currency)}
             </Text>
             <Pill label={p.completed ? 'Completed' : 'EMI'} tone={p.completed ? 'success' : 'neutral'} />
           </View>
@@ -98,7 +101,7 @@ export function RecurringView() {
           right={
             <View style={styles.right}>
               <Text variant="bodyStrong" tabular tone={rule.kind === 'income' ? 'income' : undefined}>
-                {formatMinor(rule.amountMinor, currency)}
+                {formatMinor(data.nextAmounts.get(rule.id) ?? rule.amountMinor, currency)}
               </Text>
               {overdue ? <Pill label="Overdue" tone="danger" /> : <Pill label={rule.mode === 'auto' ? 'Auto' : 'Reminder'} tone="neutral" />}
             </View>

@@ -2,7 +2,8 @@ import * as Crypto from 'expo-crypto';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import type { IsoDate } from '@/domain/dates';
-import { emiSchedule, isRunningEmi, unbilledPrincipalMinor, validateEmi, type CardEmi } from '@/domain/emi';
+import { emiSchedule, feeForInstalment, isRunningEmi, unbilledPrincipalMinor, validateEmi, type CardEmi } from '@/domain/emi';
+import type { EmiFeeMode } from '@/domain/pay-options';
 
 import { emitLocalChange } from './changes';
 import { importedTransactionId } from './ids';
@@ -20,6 +21,7 @@ interface EmiRow {
   tenure_months: number;
   annual_rate_bp: number;
   processing_fee_minor: number;
+  processing_fee_mode: EmiFeeMode | null;
   first_bill_date: IsoDate;
   start_date: IsoDate;
   purchase_tx_id: string | null;
@@ -34,6 +36,7 @@ const toEmi = (r: EmiRow): CardEmi => ({
   tenureMonths: r.tenure_months,
   annualRateBp: r.annual_rate_bp,
   processingFeeMinor: r.processing_fee_minor,
+  processingFeeMode: r.processing_fee_mode === 'spread' ? 'spread' : 'first',
   firstBillDate: r.first_bill_date,
   startDate: r.start_date,
   purchaseTxId: r.purchase_tx_id,
@@ -82,6 +85,7 @@ export async function saveEmi(db: SQLiteDatabase, input: EmiInput, id?: string):
     input.tenureMonths,
     input.annualRateBp,
     input.processingFeeMinor,
+    input.processingFeeMode,
     input.firstBillDate,
     input.startDate,
     input.purchaseTxId,
@@ -90,15 +94,15 @@ export async function saveEmi(db: SQLiteDatabase, input: EmiInput, id?: string):
     // Changing the plan re-arms the completion reminder (e.g. more instalments were added).
     await db.runAsync(
       `UPDATE card_emis SET account_id = ?, name = ?, principal_minor = ?, tenure_months = ?, annual_rate_bp = ?, processing_fee_minor = ?,
-         first_bill_date = ?, start_date = ?, purchase_tx_id = ?, completed_notified = 0, updated_at = ?, dirty = 1 WHERE id = ?`,
+         processing_fee_mode = ?, first_bill_date = ?, start_date = ?, purchase_tx_id = ?, completed_notified = 0, updated_at = ?, dirty = 1 WHERE id = ?`,
       [...values, t, id],
     );
   } else {
     id = `emi-${Crypto.randomUUID()}`;
     await db.runAsync(
-      `INSERT INTO card_emis (id, account_id, name, principal_minor, tenure_months, annual_rate_bp, processing_fee_minor, first_bill_date,
-         start_date, purchase_tx_id, completed_notified, created_at, updated_at, dirty)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 1)`,
+      `INSERT INTO card_emis (id, account_id, name, principal_minor, tenure_months, annual_rate_bp, processing_fee_minor, processing_fee_mode,
+         first_bill_date, start_date, purchase_tx_id, completed_notified, created_at, updated_at, dirty)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 1)`,
       [id, ...values, t, t],
     );
   }
@@ -130,6 +134,7 @@ export async function emiPurchasesBetweenMinor(db: SQLiteDatabase, accountId: st
 
 const interestKey = (emiId: string, n: number) => `emi-interest:${emiId}:${n}`;
 const feeKey = (emiId: string) => `emi-fee:${emiId}`;
+const spreadFeeKey = (emiId: string, n: number) => `emi-fee-split:${emiId}:${n}`;
 const principalKey = (emiId: string, n: number) => `emi-principal:${emiId}:${n}`;
 
 async function recordCharge(db: SQLiteDatabase, key: string, emi: CardEmi, amountMinor: number, date: IsoDate, note: string): Promise<boolean> {
@@ -170,12 +175,20 @@ export async function processDueEmis(
     if (!day) continue;
     const schedule = emiSchedule(emi, day);
     const billed = schedule.filter((row) => row.billDate <= today);
-    if (billed.length > 0 && (await recordCharge(db, feeKey(emi.id), emi, emi.processingFeeMinor, billed[0].billDate, `${emi.name} EMI processing fee`))) {
-      chargesAdded++;
+    // Processing fee: in 'first' mode the whole fee lands on the first bill; in 'spread' mode each bill gets its share.
+    if (billed.length > 0 && emi.processingFeeMode === 'first') {
+      if (await recordCharge(db, feeKey(emi.id), emi, emi.processingFeeMinor, billed[0].billDate, `${emi.name} EMI processing fee`)) {
+        chargesAdded++;
+      }
     }
     for (const row of billed) {
       const note = `${emi.name} EMI interest (${row.number}/${schedule.length})`;
       if (await recordCharge(db, interestKey(emi.id, row.number), emi, row.interestMinor, row.billDate, note)) chargesAdded++;
+      if (emi.processingFeeMode === 'spread') {
+        const feeThisMonth = feeForInstalment(emi, row.number);
+        const feeNote = `${emi.name} EMI processing fee (${row.number}/${schedule.length})`;
+        if (await recordCharge(db, spreadFeeKey(emi.id, row.number), emi, feeThisMonth, row.billDate, feeNote)) chargesAdded++;
+      }
       // A running EMI is not in the card balance: each instalment joins it when billed, as on the statement.
       if (isRunningEmi(emi)) {
         const label = `${emi.name} EMI (${row.number}/${schedule.length})`;

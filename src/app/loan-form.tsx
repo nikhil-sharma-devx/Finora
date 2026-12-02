@@ -16,7 +16,7 @@ import { useSettings } from '@/features/settings/settings-context';
 import { useFormatMoney } from '@/features/privacy/privacy';
 import { KeyboardView } from '@/ui/keyboard-view';
 import { DateField } from '@/ui/date-field';
-import { Button, Card, ListRow, Text, TextField } from '@/ui/primitives';
+import { Button, Card, Chip, ListRow, Text, TextField } from '@/ui/primitives';
 import { fonts, radius, space, useTheme } from '@/ui/theme';
 import { useToast } from '@/ui/toast';
 
@@ -42,6 +42,8 @@ export default function LoanFormScreen() {
   const [byMonth, setByMonth] = useState(false);
   /** Months the user typed an amount for: instalment number -> text as typed. */
   const [edited, setEdited] = useState<Record<number, string>>({});
+  const [feeText, setFeeText] = useState('');
+  const [feeMode, setFeeMode] = useState<'first' | 'spread'>('first');
 
   useEffect(() => {
     (async () => {
@@ -58,6 +60,8 @@ export default function LoanFormScreen() {
         setTenureText(String(loan.tenureMonths));
         setFirstEmiDate(loan.firstEmiDate);
         setAccountId(loan.accountId);
+        if (loan.processingFeeMinor > 0) setFeeText(minorToPlain(loan.processingFeeMinor));
+        setFeeMode(loan.processingFeeMode);
         const overrides = loan.emiOverrides ?? {};
         if (Object.keys(overrides).length > 0) {
           setByMonth(true);
@@ -74,7 +78,9 @@ export default function LoanFormScreen() {
   const tenure = Number(tenureText);
   const rateValid = rateText.trim() !== '' && Number.isFinite(rate) && rate >= 0 && rate <= 100;
   const tenureValid = Number.isInteger(tenure) && tenure >= 1 && tenure <= 600;
-  const valid = name.trim() !== '' && principal !== null && principal > 0 && rateValid && tenureValid;
+  const feeMinor = feeText.trim() === '' ? 0 : (parseAmountToMinor(feeText) ?? -1);
+  const feeValid = feeMinor >= 0;
+  const valid = name.trim() !== '' && principal !== null && principal > 0 && rateValid && tenureValid && feeValid;
   // Months the user changed (within the tenure), as amounts. Unreadable entries block saving.
   const overrides: Record<number, number> = {};
   let badMonth: number | null = null;
@@ -88,7 +94,15 @@ export default function LoanFormScreen() {
     }
   }
   const terms = valid
-    ? { principalMinor: principal!, annualRateBp: Math.round(rate * 100), tenureMonths: tenure, firstEmiDate, emiOverrides: overrides }
+    ? {
+        principalMinor: principal!,
+        annualRateBp: Math.round(rate * 100),
+        tenureMonths: tenure,
+        firstEmiDate,
+        emiOverrides: overrides,
+        processingFeeMinor: feeMinor,
+        processingFeeMode: feeMode,
+      }
     : null;
   const preview = terms ? loanStatus(terms, todayIso()) : null;
   const schedule = terms ? amortisation(terms) : [];
@@ -104,7 +118,12 @@ export default function LoanFormScreen() {
     setSaving(true);
     try {
       // Turning "amounts differ by month" off goes back to the regular EMI every month.
-      await saveLoan(db, { ...terms, emiOverrides: byMonth ? overrides : {}, name, lender, accountId }, todayIso(), id);
+      await saveLoan(
+        db,
+        { ...terms, emiOverrides: byMonth ? overrides : {}, name, lender, accountId, processingFeeMinor: feeMinor, processingFeeMode: feeMode },
+        todayIso(),
+        id,
+      );
       await ensureNotificationPermission();
       toast({ message: id ? 'Loan updated' : 'Loan added with EMI reminders' });
       router.back();
@@ -162,6 +181,28 @@ export default function LoanFormScreen() {
         </View>
         <DateField label="First EMI date" value={firstEmiDate} onChange={setFirstEmiDate} quickPicks={false} />
         {accounts.length > 0 && <AccountSelect label="EMI paid from" accounts={accounts} value={accountId} onChange={setAccountId} noneLabel="No account" />}
+
+        <TextField
+          label="Processing fee (optional)"
+          prefix={currencySymbol(currency)}
+          value={feeText}
+          onChangeText={setFeeText}
+          placeholder="0"
+          keyboardType="decimal-pad"
+          helper="Many Indian lenders charge 1–2% of the loan amount up-front."
+          error={feeText !== '' && !feeValid ? 'Enter an amount of zero or more.' : null}
+        />
+        {feeMinor > 0 && (
+          <>
+            <Text variant="caption" tone="muted">
+              Processing fee charged
+            </Text>
+            <View style={styles.row}>
+              <Chip label="Once with first EMI" selected={feeMode === 'first'} onPress={() => setFeeMode('first')} />
+              <Chip label="Spread across tenure" selected={feeMode === 'spread'} onPress={() => setFeeMode('spread')} />
+            </View>
+          </>
+        )}
 
         <Card>
           <ListRow
@@ -225,10 +266,22 @@ export default function LoanFormScreen() {
               {formatMinor(emiMinor(terms.principalMinor, terms.annualRateBp, terms.tenureMonths), currency)}
             </Text>
             <Text variant="caption" tone="primary">
-              Total payable {formatMinor(totalPayable, currency)} · interest {formatMinor(preview.totalInterestMinor, currency)} · ends{' '}
-              {formatDay(preview.endDate)}
+              Total payable {formatMinor(totalPayable, currency)} · interest {formatMinor(preview.totalInterestMinor, currency)}
+              {feeMinor > 0 ? ` · fee ${formatMinor(feeMinor, currency)}` : ''} · ends {formatDay(preview.endDate)}
               {preview.paidInstallments > 0 ? ` · ${preview.paidInstallments} EMIs already paid` : ''}
             </Text>
+            {feeMinor > 0 && schedule[0] && (
+              <Text variant="caption" tone="primary">
+                First EMI {formatMinor(schedule[0].emiMinor, currency)} (EMI {formatMinor(schedule[0].emiMinor - schedule[0].feeMinor, currency)} + fee {formatMinor(schedule[0].feeMinor, currency)}).
+              </Text>
+            )}
+            {feeMinor > 0 && (
+              <Text variant="caption" tone="primary">
+                {feeMode === 'spread'
+                  ? `Fee split evenly across ${terms.tenureMonths} EMIs (~${formatMinor(Math.round(feeMinor / terms.tenureMonths), currency)} each).`
+                  : `Fee paid once with the first EMI.`}
+              </Text>
+            )}
             {extraMonths > 0 && (
               <Text variant="caption" tone="primary">
                 The amounts you entered leave something unpaid, so {extraMonths} more {extraMonths === 1 ? 'month is' : 'months are'} added.

@@ -334,6 +334,10 @@ export interface Loan {
   accountId: string | null;
   /** Instalments the user changed: instalment number -> amount. */
   emiOverrides?: Readonly<Record<number, number>>;
+  /** One-time processing fee the lender charges; 0 if none. */
+  processingFeeMinor: number;
+  /** Whether the fee is paid once with the first EMI, or split across the tenure. */
+  processingFeeMode: 'first' | 'spread';
 }
 
 export interface LoanWithStatus extends Loan {
@@ -341,13 +345,18 @@ export interface LoanWithStatus extends Loan {
 }
 
 export async function listLoans(db: SQLiteDatabase, today: IsoDate): Promise<LoanWithStatus[]> {
-  const rows = await db.getAllAsync<Omit<Loan, 'emiOverrides'> & { emiOverrides: string | null }>(
+  const rows = await db.getAllAsync<Omit<Loan, 'emiOverrides' | 'processingFeeMode'> & { emiOverrides: string | null; processingFeeMode: string | null }>(
     `SELECT id, name, lender, principal_minor AS principalMinor, annual_rate_bp AS annualRateBp, tenure_months AS tenureMonths,
-       first_emi_date AS firstEmiDate, account_id AS accountId, emi_overrides AS emiOverrides
+       first_emi_date AS firstEmiDate, account_id AS accountId, emi_overrides AS emiOverrides,
+       processing_fee_minor AS processingFeeMinor, processing_fee_mode AS processingFeeMode
      FROM loans WHERE deleted_at IS NULL ORDER BY created_at`,
   );
   return rows.map((row) => {
-    const loan: Loan = { ...row, emiOverrides: parseOverrides(row.emiOverrides) };
+    const loan: Loan = {
+      ...row,
+      emiOverrides: parseOverrides(row.emiOverrides),
+      processingFeeMode: row.processingFeeMode === 'spread' ? 'spread' : 'first',
+    };
     return { ...loan, status: loanStatus(loan, today) };
   });
 }
@@ -406,6 +415,7 @@ export async function saveLoan(db: SQLiteDatabase, input: Omit<Loan, 'id'>, toda
   if (!(input.principalMinor > 0)) throw new Error('Enter the loan amount.');
   if (!(input.tenureMonths >= 1 && input.tenureMonths <= 600)) throw new Error('Enter the tenure in months (1 to 600).');
   if (!(input.annualRateBp >= 0 && input.annualRateBp <= 10000)) throw new Error('Enter the interest rate as a yearly percentage.');
+  if (!(input.processingFeeMinor >= 0)) throw new Error('Processing fee cannot be negative.');
   const t = now();
   const overrides = input.emiOverrides && Object.keys(input.emiOverrides).length > 0 ? JSON.stringify(input.emiOverrides) : null;
   const values = [
@@ -416,20 +426,23 @@ export async function saveLoan(db: SQLiteDatabase, input: Omit<Loan, 'id'>, toda
     input.tenureMonths,
     input.firstEmiDate,
     input.accountId,
+    input.processingFeeMinor,
+    input.processingFeeMode,
   ];
   if (id) {
     // Editing the loan without passing overrides keeps the ones already set.
     await db.runAsync(
       `UPDATE loans SET name = ?, lender = ?, principal_minor = ?, annual_rate_bp = ?, tenure_months = ?, first_emi_date = ?, account_id = ?,
+         processing_fee_minor = ?, processing_fee_mode = ?,
          emi_overrides = CASE WHEN ? THEN ? ELSE emi_overrides END, updated_at = ?, dirty = 1 WHERE id = ?`,
       [...values, input.emiOverrides !== undefined ? 1 : 0, overrides, t, id],
     );
   } else {
     id = `loan-${Crypto.randomUUID()}`;
     await db.runAsync(
-      `INSERT INTO loans (id, name, lender, principal_minor, annual_rate_bp, tenure_months, first_emi_date, account_id, emi_overrides,
-         created_at, updated_at, dirty)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+      `INSERT INTO loans (id, name, lender, principal_minor, annual_rate_bp, tenure_months, first_emi_date, account_id,
+         processing_fee_minor, processing_fee_mode, emi_overrides, created_at, updated_at, dirty)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       [id, ...values, overrides, t, t],
     );
   }

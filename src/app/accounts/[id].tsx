@@ -204,6 +204,22 @@ export default function AccountDetailScreen() {
               </View>
               <BillStatusPill status={latest.status} />
             </View>
+            {latest.totalDueMinor > 0 && (
+              <View style={styles.paidProgress}>
+                <ProgressBar
+                  value={Math.min(1, latest.paidMinor / latest.totalDueMinor)}
+                  color={latest.paidMinor >= latest.totalDueMinor ? t.income : t.primary}
+                />
+                <Text variant="caption" tone="muted" tabular>
+                  {Math.round(Math.min(1, latest.paidMinor / latest.totalDueMinor) * 100)}% paid
+                  {latest.paidMinor >= latest.totalDueMinor
+                    ? ' — nice! This bill is cleared. 🎉'
+                    : latest.paidMinor >= Math.round(latest.totalDueMinor / 2)
+                      ? ' — more than half done, keep going.'
+                      : ''}
+                </Text>
+              </View>
+            )}
             <View style={styles.facts}>
               <Fact label="Generated" value={formatDay(latest.statementDate)} />
               <Fact
@@ -355,4 +371,5 @@ const styles = StyleSheet.create({
   noticeAction: { alignSelf: 'center', paddingHorizontal: space.sm, minHeight: 32 },
   listCard: { paddingHorizontal: space.lg, gap: 0 },
   right: { alignItems: 'flex-end', gap: 4 },
+  paidProgress: { gap: space.xs },
 });

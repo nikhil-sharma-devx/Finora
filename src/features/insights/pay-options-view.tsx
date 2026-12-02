@@ -7,7 +7,8 @@ import { router } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { Verdict } from '@/domain/affordability';
-import { EMI_OPTION_TENURES, type PayOption } from '@/domain/pay-options';
+import { formatMonth } from '@/domain/dates';
+import { EMI_OPTION_TENURES, type EmiFeeMode, type PayOption } from '@/domain/pay-options';
 import { Icon } from '@/ui/icon';
 import { Button, Card, Chip, ProgressBar, Text, TextField } from '@/ui/primitives';
 import { radius, space, useTheme, type Palette } from '@/ui/theme';
@@ -102,8 +103,8 @@ export function PayOptionDetail({
   money: (m: number) => string;
   amountMinor: number;
   categoryId: string | null;
-  emi: { tenureMonths: number; annualRateBp: number; feeText: string; rateText: string };
-  onEmiChange: (next: { tenureMonths?: number; annualRateBp?: number; feeText?: string; rateText?: string }) => void;
+  emi: { tenureMonths: number; annualRateBp: number; feeText: string; rateText: string; feeMode: EmiFeeMode };
+  onEmiChange: (next: { tenureMonths?: number; annualRateBp?: number; feeText?: string; rateText?: string; feeMode?: EmiFeeMode }) => void;
 }) {
   const t = useTheme();
   const color = verdictColor(t, option.verdict);
@@ -173,18 +174,39 @@ export function PayOptionDetail({
               <TextField label="Processing fee" value={emi.feeText} onChangeText={(v) => onEmiChange({ feeText: v })} placeholder="0" keyboardType="decimal-pad" />
             </View>
           </View>
+          {option.emi.processingFeeMinor > 0 && (
+            <>
+              <Text variant="label">Processing fee charged</Text>
+              <View style={styles.chips}>
+                <Chip label="With first EMI" selected={emi.feeMode === 'first'} onPress={() => onEmiChange({ feeMode: 'first' })} />
+                <Chip label="Spread over tenure" selected={emi.feeMode === 'spread'} onPress={() => onEmiChange({ feeMode: 'spread' })} />
+              </View>
+            </>
+          )}
           <View style={styles.figures}>
             <Figure label="Each month" value={money(option.emi.monthlyMinor)} />
             <Figure label="Extra cost" value={money(option.emi.totalInterestMinor + option.emi.processingFeeMinor)} />
           </View>
           <View style={[styles.structure, { backgroundColor: t.surfaceAlt }]}>
-            <Text variant="label">Your monthly fixed costs</Text>
-            <Text variant="headline" tabular>
-              {money(option.emi.fixedBeforeMinor)} → {money(option.emi.fixedAfterMinor)}
-            </Text>
+            <Text variant="label">Monthly fixed costs after this EMI</Text>
+            {option.emi.monthlyProjection.slice(0, 4).map((row, i) => (
+              <View key={`${row.monthKey}-${i}`} style={styles.projectionRow}>
+                <Text variant="caption" tone="muted" style={styles.flex}>
+                  {row.monthKey ? formatMonth(row.monthKey) : `Month ${i + 1}`}
+                </Text>
+                <Text variant="bodyStrong" tabular>
+                  {money(row.fixedMinor)}
+                </Text>
+              </View>
+            ))}
+            {option.emi.monthlyProjection.length > 4 && (
+              <Text variant="caption" tone="subtle" tabular>
+                …and {option.emi.monthlyProjection.length - 4} more instalments.
+              </Text>
+            )}
             {option.emi.fixedRatioAfter !== null && option.emi.fixedRatioBefore !== null && (
               <Text variant="caption" tone="muted" tabular>
-                {Math.round(option.emi.fixedRatioBefore * 100)}% → {Math.round(option.emi.fixedRatioAfter * 100)}% of your income, for{' '}
+                {Math.round(option.emi.fixedRatioBefore * 100)}% → {Math.round(option.emi.fixedRatioAfter * 100)}% of your income for{' '}
                 {option.emi.tenureMonths} months. Under 40% is comfortable.
               </Text>
             )}
@@ -239,7 +261,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: space.md },
   figures: { flexDirection: 'row', gap: space.lg },
   figure: { flex: 1, gap: 2 },
-  structure: { borderRadius: radius.md, padding: space.md, gap: 2 },
+  structure: { borderRadius: radius.md, padding: space.md, gap: space.xs },
+  projectionRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   reasons: { gap: space.sm },
   reason: { flexDirection: 'row', gap: space.sm, alignItems: 'flex-start' },
 });

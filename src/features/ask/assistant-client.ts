@@ -21,6 +21,8 @@ export class AssistantError extends Error {
 }
 
 export type AssistantRequest =
+  /** Playful text. `facts` holds only numbers and booleans: the server rejects anything else. */
+  | { mode: 'flavour'; kind: string; language: string; count: number; facts: Record<string, number | boolean> }
   | { mode: 'voice'; context: AssistantContext; audio: { data: string; mimeType: string; durationMs: number } }
   | {
       mode: 'query';

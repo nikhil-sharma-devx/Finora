@@ -32,9 +32,17 @@ interface TableSpec {
     | 'split_shares'
     | 'settlements'
     | 'card_emis'
-    | 'card_settings';
+    | 'card_settings'
+    | 'reimbursements'
+    | 'credit_scores'
+    | 'cooldown_items'
+    | 'worth_it_reviews'
+    | 'journal_entries'
+    | 'snapshots';
   columns: readonly string[];
   timestamps: readonly string[];
+  /** A column that is unique on the phone (e.g. one answer per transaction). A pulled row with another id but the same value replaces the local twin. */
+  uniqueKey?: string;
 }
 
 // Parents first: categories and accounts before the rows that reference them.
@@ -78,6 +86,7 @@ const TABLES: readonly TableSpec[] = [
       'to_account_id',
       'note',
       'occurred_on',
+      'occurred_time',
       'source',
       'dedupe_key',
       'created_at',
@@ -118,7 +127,7 @@ const TABLES: readonly TableSpec[] = [
     name: 'loans',
     columns: [
       'id', 'name', 'lender', 'principal_minor', 'annual_rate_bp', 'tenure_months', 'first_emi_date', 'account_id', 'emi_overrides',
-      'created_at', 'updated_at', 'deleted_at',
+      'processing_fee_minor', 'processing_fee_mode', 'created_at', 'updated_at', 'deleted_at',
     ],
     timestamps: ['created_at', 'updated_at', 'deleted_at'],
   },
@@ -156,7 +165,7 @@ const TABLES: readonly TableSpec[] = [
   {
     name: 'card_emis',
     columns: [
-      'id', 'account_id', 'name', 'principal_minor', 'tenure_months', 'annual_rate_bp', 'processing_fee_minor', 'first_bill_date',
+      'id', 'account_id', 'name', 'principal_minor', 'tenure_months', 'annual_rate_bp', 'processing_fee_minor', 'processing_fee_mode', 'first_bill_date',
       'start_date', 'purchase_tx_id', 'completed_notified', 'created_at', 'updated_at', 'deleted_at',
     ],
     timestamps: ['created_at', 'updated_at', 'deleted_at'],
@@ -167,6 +176,43 @@ const TABLES: readonly TableSpec[] = [
       'id', 'comfort_limit_pct', 'reward_points', 'reward_points_as_of', 'earn_rate_x100', 'point_value_x100', 'expiring_points',
       'points_expire_on', 'created_at', 'updated_at', 'deleted_at',
     ],
+    timestamps: ['created_at', 'updated_at', 'deleted_at'],
+  },
+  {
+    name: 'reimbursements',
+    columns: [
+      'id', 'title', 'amount_minor', 'claimed_on', 'status', 'received_on', 'tx_id', 'note', 'created_at', 'updated_at', 'deleted_at',
+    ],
+    timestamps: ['created_at', 'updated_at', 'deleted_at'],
+  },
+  {
+    name: 'credit_scores',
+    columns: ['id', 'score', 'recorded_on', 'reason', 'created_at', 'updated_at', 'deleted_at'],
+    timestamps: ['created_at', 'updated_at', 'deleted_at'],
+  },
+  {
+    name: 'cooldown_items',
+    columns: [
+      'id', 'name', 'amount_minor', 'note', 'wanted_at', 'status', 'resolved_at', 'notification_id', 'created_at', 'updated_at',
+      'deleted_at',
+    ],
+    timestamps: ['wanted_at', 'resolved_at', 'created_at', 'updated_at', 'deleted_at'],
+  },
+  {
+    name: 'worth_it_reviews',
+    columns: ['id', 'transaction_id', 'answer', 'created_at', 'updated_at', 'deleted_at'],
+    timestamps: ['created_at', 'updated_at', 'deleted_at'],
+    uniqueKey: 'transaction_id',
+  },
+  {
+    name: 'journal_entries',
+    columns: ['id', 'week_start', 'spent_on', 'feeling', 'mood', 'created_at', 'updated_at', 'deleted_at'],
+    timestamps: ['created_at', 'updated_at', 'deleted_at'],
+    uniqueKey: 'week_start',
+  },
+  {
+    name: 'snapshots',
+    columns: ['id', 'label', 'taken_on', 'data', 'created_at', 'updated_at', 'deleted_at'],
     timestamps: ['created_at', 'updated_at', 'deleted_at'],
   },
 ];
@@ -244,6 +290,18 @@ async function pullTable(db: SQLiteDatabase, supabase: SupabaseClient, table: Ta
         );
         const remoteUpdated = Date.parse(String(remote.updated_at));
         if (local?.dirty === 1 && Date.parse(local.updated_at) > remoteUpdated) continue; // our newer edit wins
+
+        // The same business key under another id (written on two phones): keep the newer of the two, never fail the sync.
+        if (table.uniqueKey && remote[table.uniqueKey] !== undefined && remote[table.uniqueKey] !== null) {
+          const twin = await db.getFirstAsync<{ id: string; updated_at: string }>(
+            `SELECT id, updated_at FROM ${table.name} WHERE ${table.uniqueKey} = ? AND id != ?`,
+            [remote[table.uniqueKey] as SQLiteBindValue, remote.id as string],
+          );
+          if (twin) {
+            if (Date.parse(twin.updated_at) > remoteUpdated) continue;
+            await db.runAsync(`DELETE FROM ${table.name} WHERE id = ?`, [twin.id]);
+          }
+        }
 
         const values = table.columns.map((column) => {
           const value = remote[column];

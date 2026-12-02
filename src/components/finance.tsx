@@ -9,7 +9,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { isArchived } from '@/db/accounts-repository';
 import { accountLabel, accountTypeInfo } from '@/domain/accounts';
 import { BILL_STATUS_LABEL, type BillStatus } from '@/domain/credit-card';
-import { formatDay } from '@/domain/dates';
+import { formatDay, formatTime } from '@/domain/dates';
 import type { CurrencyCode } from '@/domain/money';
 import type { Account, Category, Transaction } from '@/domain/types';
 import { Icon } from '@/ui/icon';
@@ -64,7 +64,13 @@ export function TransactionRow({
       onPress={onPress}
       left={isTransfer ? <IconBadge icon="arrow-left-right" color={TRANSFER_BADGE_COLOR} /> : <CategoryBadge category={category} />}
       title={title}
-      subtitle={[showDate ? formatDay(transaction.occurredOn) : null, detail || null].filter(Boolean).join(' · ')}
+      subtitle={[
+        showDate ? formatDay(transaction.occurredOn) : null,
+        transaction.occurredTime ? formatTime(transaction.occurredTime) : null,
+        detail || null,
+      ]
+        .filter(Boolean)
+        .join(' · ')}
       right={<Money minor={transaction.amountMinor} kind={transaction.kind} currency={currency} />}
     />
   );
