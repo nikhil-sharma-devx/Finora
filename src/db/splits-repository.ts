@@ -223,7 +223,7 @@ export async function deleteSplit(db: SQLiteDatabase, id: string): Promise<void>
  */
 export async function recordSettlement(
   db: SQLiteDatabase,
-  input: { personId: string; amountMinor: number; occurredOn: IsoDate; accountId: string | null },
+  input: { personId: string; amountMinor: number; occurredOn: IsoDate; accountId: string | null; note?: string },
 ): Promise<void> {
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor === 0) throw new Error('Enter an amount.');
   const name = (await listPeople(db)).find((p) => p.id === input.personId)?.name ?? 'a friend';
@@ -236,15 +236,15 @@ export async function recordSettlement(
           categoryId: null,
           accountId: theyPaid ? null : input.accountId,
           toAccountId: theyPaid ? input.accountId : null,
-          note: theyPaid ? `${name} paid you back` : `You paid ${name}`,
+          note: input.note?.trim() || (theyPaid ? `${name} paid you back` : `You paid ${name}`),
           occurredOn: input.occurredOn,
         })
       : null;
     const t = now();
     await db.runAsync(
       `INSERT INTO settlements (id, person_id, amount_minor, occurred_on, account_id, transfer_tx_id, note, created_at, updated_at, dirty)
-       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, 1)`,
-      [uuid('settle'), input.personId, input.amountMinor, input.occurredOn, input.accountId, transferTxId, t, t],
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+      [uuid('settle'), input.personId, input.amountMinor, input.occurredOn, input.accountId, transferTxId, input.note?.trim() ?? '', t, t],
     );
   });
   emitLocalChange();
@@ -278,8 +278,8 @@ export async function personActivity(db: SQLiteDatabase, personId: string): Prom
     `SELECT id, title, occurred_on, my_share_minor AS amount FROM splits WHERE deleted_at IS NULL AND paid_by = ?`,
     [personId],
   );
-  const settled = await db.getAllAsync<{ id: string; occurred_on: string; amount: number }>(
-    `SELECT id, occurred_on, amount_minor AS amount FROM settlements WHERE deleted_at IS NULL AND person_id = ?`,
+  const settled = await db.getAllAsync<{ id: string; occurred_on: string; amount: number; note: string }>(
+    `SELECT id, occurred_on, amount_minor AS amount, note FROM settlements WHERE deleted_at IS NULL AND person_id = ?`,
     [personId],
   );
   return [
@@ -288,7 +288,7 @@ export async function personActivity(db: SQLiteDatabase, personId: string): Prom
     ...settled.map((r) => ({
       id: r.id,
       type: 'settlement' as const,
-      title: r.amount > 0 ? 'They paid you' : 'You paid them',
+      title: `${r.amount > 0 ? 'They paid you' : 'You paid them'}${r.note ? ` · ${r.note}` : ''}`,
       occurredOn: r.occurred_on,
       deltaMinor: -r.amount,
     })),
