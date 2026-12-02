@@ -26,7 +26,8 @@ export default function ProfileScreen() {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState<'password' | 'code' | 'delete' | null>(null);
-  const [deleteCodeOpen, setDeleteCodeOpen] = useState(false);
+  // Which action the emailed code unlocks; null while the code sheet is closed.
+  const [codeFor, setCodeFor] = useState<'password' | 'delete' | null>(null);
   const [code, setCode] = useState('');
 
   useEffect(() => {
@@ -50,20 +51,26 @@ export default function ProfileScreen() {
     }
   }
 
-  async function changePassword() {
-    if (passwordProblem) return;
-    setBusy('password');
+  /** Emails a 6-digit code to the account's address and opens the code sheet for `purpose`. */
+  async function sendCode(purpose: 'password' | 'delete') {
+    if (!email) return;
+    setBusy('code');
     try {
-      const { error } = await supabase.auth.updateUser({ password });
+      const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
       if (error) throw error;
-      setPassword('');
-      setConfirm('');
-      toast({ message: 'Password updated' });
+      setCode('');
+      setCodeFor(purpose);
     } catch (e) {
-      Alert.alert('Could not update password', e instanceof Error ? e.message : String(e));
+      Alert.alert('Could not send the code', e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
+  }
+
+  /** Changing the password first needs a code emailed to the account, so a borrowed phone cannot change it. */
+  function changePassword() {
+    if (passwordProblem) return;
+    void sendCode('password');
   }
 
   /** Step 1: confirm, then email a 6-digit code to the account's address. */
@@ -77,38 +84,37 @@ export default function ProfileScreen() {
         {
           text: 'Send code',
           style: 'destructive',
-          onPress: async () => {
-            setBusy('code');
-            try {
-              const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
-              if (error) throw error;
-              setCode('');
-              setDeleteCodeOpen(true);
-            } catch (e) {
-              Alert.alert('Could not send the code', e instanceof Error ? e.message : String(e));
-            } finally {
-              setBusy(null);
-            }
-          },
+          onPress: () => void sendCode('delete'),
         },
       ],
     );
   }
 
-  /** Step 2: the code proves the person deleting owns the email; only then is the account deleted. */
-  async function confirmDeleteWithCode() {
-    if (!email || code.length < 6) return;
-    setBusy('delete');
+  /** Step 2: the code proves whoever is acting owns the email; only then is the password changed or the account deleted. */
+  async function confirmCode() {
+    if (!email || code.length < 6 || !codeFor) return;
+    const purpose = codeFor;
+    setBusy(purpose);
     try {
       const { error } = await supabase.auth.verifyOtp({ email, token: code, type: 'email' });
       if (error) throw new Error('That code is wrong or has expired. Request a new one.');
-      await deleteAccount();
-      setDeleteCodeOpen(false);
-      router.dismissAll();
-      toast({ message: 'Your account and data have been deleted' });
+      if (purpose === 'password') {
+        const { error: updateError } = await supabase.auth.updateUser({ password });
+        if (updateError) throw updateError;
+        setPassword('');
+        setConfirm('');
+        setCodeFor(null);
+        toast({ message: 'Password updated' });
+      } else {
+        await deleteAccount();
+        setCodeFor(null);
+        router.dismissAll();
+        toast({ message: 'Your account and data have been deleted' });
+      }
     } catch (e) {
+      Alert.alert(purpose === 'password' ? 'Password not changed' : 'Account not deleted', e instanceof Error ? e.message : String(e));
+    } finally {
       setBusy(null);
-      Alert.alert('Account not deleted', e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -172,7 +178,7 @@ export default function ProfileScreen() {
           <SectionHeader title="Password" />
           <Card>
             <NewPasswordFields password={password} confirm={confirm} onPassword={setPassword} onConfirm={setConfirm} label="New password" />
-            <Button title="Update password" variant="secondary" onPress={changePassword} loading={busy === 'password'} disabled={passwordProblem !== null || busy !== null} />
+            <Button title="Email me a code to change it" variant="secondary" onPress={changePassword} loading={busy === 'code'} disabled={passwordProblem !== null || busy !== null} />
           </Card>
 
           <SectionHeader title="Danger zone" />
@@ -188,9 +194,9 @@ export default function ProfileScreen() {
         <Button title="Sign in to back up and sync" variant="ghost" onPress={() => router.push('/sign-in')} />
       )}
 
-      <Sheet visible={deleteCodeOpen} title="Enter the code" onClose={() => busy !== 'delete' && setDeleteCodeOpen(false)}>
+      <Sheet visible={codeFor !== null} title="Enter the code" onClose={() => busy === null && setCodeFor(null)}>
         <Text tone="muted">
-          We emailed a 6-digit code to {email}. Enter it to permanently delete your account. Not there? Check your spam folder.
+          We emailed a 6-digit code to {email}. Enter it to {codeFor === 'password' ? 'change your password' : 'permanently delete your account'}. Not there? Check your spam folder.
         </Text>
         <TextField
           value={code}
@@ -202,7 +208,12 @@ export default function ProfileScreen() {
           accessibilityLabel="Email code"
           style={styles.code}
         />
-        <Button title="Delete my account" variant="danger" icon="trash-2" onPress={confirmDeleteWithCode} loading={busy === 'delete'} disabled={code.length < 6 || busy !== null} />
+        {codeFor === 'password' ? (
+          <Button title="Change password" icon="lock" onPress={confirmCode} loading={busy === 'password'} disabled={code.length < 6 || busy !== null} />
+        ) : (
+          <Button title="Delete my account" variant="danger" icon="trash-2" onPress={confirmCode} loading={busy === 'delete'} disabled={code.length < 6 || busy !== null} />
+        )}
+        <Button title="Send a new code" variant="ghost" onPress={() => codeFor && void sendCode(codeFor)} disabled={busy !== null} />
       </Sheet>
     </Screen>
   );

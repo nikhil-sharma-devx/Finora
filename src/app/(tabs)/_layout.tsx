@@ -1,15 +1,50 @@
-import { Redirect } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
+import { useSQLiteContext } from 'expo-sqlite';
+import { useEffect, useState } from 'react';
 
+import { getSetting } from '@/db/repository';
+import { SYNC_USER_KEY, useAuth } from '@/features/auth/auth-context';
 import { useSettings } from '@/features/settings/settings-context';
 import { useIsWide } from '@/ui/layout';
 import { useTheme } from '@/ui/theme';
 
+// Sending someone to Sign in because their session ended is done once per app launch, so closing the
+// sign-in screen does not bounce them straight back to it.
+const askedToSignIn = { value: false };
+
 export default function TabsLayout() {
   const t = useTheme();
-  const { onboarded } = useSettings();
+  const db = useSQLiteContext();
+  const { onboarded, setOnboarded } = useSettings();
+  const { user, ready } = useAuth();
   const wide = useIsWide();
-  if (!onboarded) return <Redirect href="/onboarding" />;
+  // The account this phone's data belongs to (null for a guest); undefined until it has been read.
+  const [owner, setOwner] = useState<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    getSetting(db, SYNC_USER_KEY)
+      .then((value) => setOwner(value ?? null))
+      .catch(() => setOwner(null));
+  }, [db, user]);
+
+  // Signed in: there is nothing to set up, so a restored or fresh phone goes straight to Home.
+  useEffect(() => {
+    if (user && !onboarded) void setOnboarded();
+  }, [user, onboarded, setOnboarded]);
+
+  // This phone belongs to an account but its session is gone (expired or revoked): ask to sign in again.
+  const sessionLost = ready && owner !== undefined && owner !== null && !user;
+  useEffect(() => {
+    if (sessionLost && !askedToSignIn.value) {
+      askedToSignIn.value = true;
+      router.push('/sign-in');
+    }
+  }, [sessionLost]);
+
+  if (!ready || owner === undefined) return null;
+  // A signed-in user never sees welcome or sign-in: straight to the tabs (Home). A guest still gets the welcome flow.
+  if (!user && !sessionLost && !onboarded) return <Redirect href="/onboarding" />;
 
   return (
     <NativeTabs
@@ -38,8 +73,8 @@ export default function TabsLayout() {
         <NativeTabs.Trigger.Icon md="event_repeat" sf="calendar.badge.clock" />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="settings">
-        <NativeTabs.Trigger.Label>Settings</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon md="settings" sf="gearshape" />
+        <NativeTabs.Trigger.Label>Profile</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon md="person" sf="person.fill" />
       </NativeTabs.Trigger>
     </NativeTabs>
   );
