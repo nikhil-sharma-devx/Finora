@@ -22,6 +22,7 @@ import Building2 from 'lucide-react-native/icons/building-2';
 import Bus from 'lucide-react-native/icons/bus';
 import Calendar from 'lucide-react-native/icons/calendar';
 import CalendarClock from 'lucide-react-native/icons/calendar-clock';
+import Camera from 'lucide-react-native/icons/camera';
 import Car from 'lucide-react-native/icons/car';
 import ChartColumn from 'lucide-react-native/icons/chart-column';
 import ChartPie from 'lucide-react-native/icons/chart-pie';
@@ -116,6 +117,29 @@ import BellOff from 'lucide-react-native/icons/bell-off';
 import X from 'lucide-react-native/icons/x';
 import Mic from 'lucide-react-native/icons/mic';
 import Zap from 'lucide-react-native/icons/zap';
+import Flame from 'lucide-react-native/icons/flame';
+import Trophy from 'lucide-react-native/icons/trophy';
+import Calculator from 'lucide-react-native/icons/calculator';
+import Repeat from 'lucide-react-native/icons/repeat';
+import Timer from 'lucide-react-native/icons/timer';
+import Hourglass from 'lucide-react-native/icons/hourglass';
+import NotebookPen from 'lucide-react-native/icons/notebook-pen';
+import Laugh from 'lucide-react-native/icons/laugh';
+import TrendingDown from 'lucide-react-native/icons/trending-down';
+import Laptop from 'lucide-react-native/icons/laptop';
+import Flag from 'lucide-react-native/icons/flag';
+import PartyPopper from 'lucide-react-native/icons/party-popper';
+import Scale from 'lucide-react-native/icons/scale';
+import IndianRupee from 'lucide-react-native/icons/indian-rupee';
+import Image from 'lucide-react-native/icons/image';
+import UsersRound from 'lucide-react-native/icons/users-round';
+import CalendarCheck from 'lucide-react-native/icons/calendar-check';
+import HeartHandshake from 'lucide-react-native/icons/heart-handshake';
+import ChartLine from 'lucide-react-native/icons/chart-line';
+import FileText from 'lucide-react-native/icons/file-text';
+import Smile from 'lucide-react-native/icons/smile';
+import Lightbulb from 'lucide-react-native/icons/lightbulb';
+import CircleHelp from 'lucide-react-native/icons/circle-help';
 
 const ICONS = {
   archive: Archive,
@@ -136,6 +160,7 @@ const ICONS = {
   bus: Bus,
   calendar: Calendar,
   'calendar-clock': CalendarClock,
+  camera: Camera,
   car: Car,
   'chart-column': ChartColumn,
   'chart-pie': ChartPie,
@@ -230,6 +255,29 @@ const ICONS = {
   'bell-off': BellOff,
   x: X,
   zap: Zap,
+  'flame': Flame,
+  'trophy': Trophy,
+  'calculator': Calculator,
+  'repeat': Repeat,
+  'timer': Timer,
+  'hourglass': Hourglass,
+  'notebook-pen': NotebookPen,
+  'laugh': Laugh,
+  'trending-down': TrendingDown,
+  'laptop': Laptop,
+  'flag': Flag,
+  'party-popper': PartyPopper,
+  'scale': Scale,
+  'indian-rupee': IndianRupee,
+  'image': Image,
+  'users-round': UsersRound,
+  'calendar-check': CalendarCheck,
+  'heart-handshake': HeartHandshake,
+  'chart-line': ChartLine,
+  'file-text': FileText,
+  'smile': Smile,
+  'lightbulb': Lightbulb,
+  'circle-help': CircleHelp,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof ICONS;

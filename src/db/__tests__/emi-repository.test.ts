@@ -45,6 +45,7 @@ describe('credit card EMIs', () => {
       tenureMonths: 10,
       annualRateBp: 0,
       processingFeeMinor: 0,
+      processingFeeMode: 'first',
       firstBillDate: firstBillDateFor('2026-11-22', 15),
       startDate: '2026-11-22',
       purchaseTxId: phone,
@@ -76,7 +77,7 @@ describe('credit card EMIs', () => {
     });
     await saveEmi(db, {
       accountId: card, name: 'Laptop', principalMinor: 295000, tenureMonths: 5, annualRateBp: 0,
-      processingFeeMinor: 0, firstBillDate: '2026-12-15', startDate: '2026-11-28', purchaseTxId: null,
+      processingFeeMinor: 0, processingFeeMode: 'first', firstBillDate: '2026-12-15', startDate: '2026-11-28', purchaseTxId: null,
     });
     const emis = await listEmis(db, card);
     // Before the first instalment: 2,000 + the whole 2,950 still to be billed use up the limit.
@@ -101,7 +102,7 @@ describe('credit card EMIs', () => {
     const tv = await spend(db, card, 1200000, '2026-11-20', 'TV');
     await saveEmi(db, {
       accountId: card, name: 'TV', principalMinor: 1200000, tenureMonths: 12, annualRateBp: 1500,
-      processingFeeMinor: 19900, firstBillDate: '2026-12-15', startDate: '2026-11-20', purchaseTxId: tv,
+      processingFeeMinor: 19900, processingFeeMode: 'first', firstBillDate: '2026-12-15', startDate: '2026-11-20', purchaseTxId: tv,
     });
     const dayOf = () => 15;
     const first = await processDueEmis(db, '2027-01-20', dayOf);
@@ -125,7 +126,7 @@ describe('credit card EMIs', () => {
     const p = await spend(db, card, 90000, '2026-11-20', 'Earbuds');
     await saveEmi(db, {
       accountId: card, name: 'Earbuds', principalMinor: 90000, tenureMonths: 3, annualRateBp: 0,
-      processingFeeMinor: 0, firstBillDate: '2026-12-15', startDate: '2026-11-20', purchaseTxId: p,
+      processingFeeMinor: 0, processingFeeMode: 'first', firstBillDate: '2026-12-15', startDate: '2026-11-20', purchaseTxId: p,
     });
     expect((await processDueEmis(db, '2027-01-20', () => 15)).completed).toHaveLength(0);
     const done = await processDueEmis(db, '2027-02-15', () => 15);
@@ -142,7 +143,7 @@ describe('credit card EMIs', () => {
     const p = await spend(db, card, 300000, '2026-11-20', 'Phone');
     const id = await saveEmi(db, {
       accountId: card, name: 'Phone', principalMinor: 300000, tenureMonths: 10, annualRateBp: 0,
-      processingFeeMinor: 0, firstBillDate: '2026-12-15', startDate: '2026-11-20', purchaseTxId: p,
+      processingFeeMinor: 0, processingFeeMode: 'first', firstBillDate: '2026-12-15', startDate: '2026-11-20', purchaseTxId: p,
     });
     await deleteTransaction(db, p);
     expect(await listEmis(db, card)).toHaveLength(0);
@@ -157,7 +158,7 @@ describe('credit card EMIs', () => {
     await expect(
       saveEmi(db, {
         accountId: card, name: '', principalMinor: 100, tenureMonths: 3, annualRateBp: 0,
-        processingFeeMinor: 0, firstBillDate: '2026-12-15', startDate: '2026-11-20', purchaseTxId: null,
+        processingFeeMinor: 0, processingFeeMode: 'first', firstBillDate: '2026-12-15', startDate: '2026-11-20', purchaseTxId: null,
       }),
     ).rejects.toThrow(/name/);
   });

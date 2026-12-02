@@ -1,6 +1,19 @@
 import { occurrence } from './recurrence';
 import type { IsoDate } from './dates';
 
+/** The part of a loan's one-time processing fee that lands on instalment `number` (1-based). */
+export function loanFeeForInstalment(fee: { processingFeeMinor?: number; processingFeeMode?: 'first' | 'spread'; tenureMonths: number }, number: number): number {
+  const total = fee.processingFeeMinor ?? 0;
+  if (total <= 0) return 0;
+  if (fee.processingFeeMode === 'spread') {
+    const perMonth = Math.floor(total / fee.tenureMonths);
+    // The last instalment absorbs rounding so the fees add up to exactly the fee.
+    if (number < fee.tenureMonths) return perMonth;
+    return number === fee.tenureMonths ? total - perMonth * (fee.tenureMonths - 1) : 0;
+  }
+  return number === 1 ? total : 0;
+}
+
 /**
  * Reducing-balance loan maths (how Indian banks compute EMIs). Amounts are
  * in minor units; the annual rate is in basis points (10.5% = 1050).
@@ -23,6 +36,9 @@ export interface LoanTerms {
    * e.g. when a credit line like Slice bills different amounts some months.
    */
   emiOverrides?: Readonly<Record<number, number>>;
+  /** One-time processing fee the lender charges (0 or absent: none), paid with the first EMI or spread over the tenure. */
+  processingFeeMinor?: number;
+  processingFeeMode?: 'first' | 'spread';
 }
 
 /** How many extra months a schedule may run past its tenure when changed amounts leave something unpaid. */
@@ -30,7 +46,10 @@ const MAX_EXTENSION_MONTHS = 120;
 
 export interface Installment {
   date: IsoDate;
+  /** What is due that month: principal + interest + any processing fee on it. */
   emiMinor: number;
+  /** The processing fee included in emiMinor. */
+  feeMinor: number;
   interestMinor: number;
   principalMinor: number;
   balanceAfterMinor: number;
@@ -51,15 +70,18 @@ export function amortisation(loan: LoanTerms): Installment[] {
   for (let n = 0; balance > 0 && n < loan.tenureMonths + MAX_EXTENSION_MONTHS; n++) {
     const interest = Math.round(balance * r);
     const payoff = balance + interest; // what clears the loan this month
-    const custom = overrides[n + 1];
+    const fee = loanFeeForInstalment(loan, n + 1);
+    // An amount the user set is the whole bill for that month, fee included.
+    const custom = overrides[n + 1] !== undefined ? Math.max(overrides[n + 1] - fee, 0) : undefined;
     const payment =
-      custom !== undefined ? Math.min(Math.max(custom, 0), payoff) : n >= loan.tenureMonths - 1 ? payoff : Math.min(emi, payoff);
+      custom !== undefined ? Math.min(custom, payoff) : n >= loan.tenureMonths - 1 ? payoff : Math.min(emi, payoff);
     // A payment below the month's interest adds the shortfall to the balance.
     const principal = payment - interest;
     balance -= principal;
     rows.push({
       date: occurrence(loan.firstEmiDate, 'monthly', n),
-      emiMinor: payment,
+      emiMinor: payment + fee,
+      feeMinor: fee,
       interestMinor: interest,
       principalMinor: principal,
       balanceAfterMinor: balance,
@@ -69,7 +91,12 @@ export function amortisation(loan: LoanTerms): Installment[] {
 }
 
 export interface LoanStatus {
+  /** The regular instalment (principal + interest), without any processing fee. */
   emiMinor: number;
+  /** What the next instalment really costs, with its processing fee and any amount the user changed; null once paid off. */
+  nextDueMinor: number | null;
+  /** The processing fee over the whole loan. */
+  totalFeeMinor: number;
   paidInstallments: number;
   remainingInstallments: number;
   outstandingPrincipalMinor: number;
@@ -86,6 +113,8 @@ export function loanStatus(loan: LoanTerms, today: IsoDate): LoanStatus {
   return {
     // The regular instalment (months the user changed do not alter it).
     emiMinor: emiMinor(loan.principalMinor, loan.annualRateBp, loan.tenureMonths),
+    nextDueMinor: rows[paid.length]?.emiMinor ?? null,
+    totalFeeMinor: rows.reduce((s, row) => s + row.feeMinor, 0),
     paidInstallments: paid.length,
     remainingInstallments: rows.length - paid.length,
     outstandingPrincipalMinor: paid.at(-1)?.balanceAfterMinor ?? loan.principalMinor,

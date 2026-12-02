@@ -1,0 +1,16 @@
+// Signs the release build with the Finora upload keystore (values come from env vars set by build-local.ps1).
+allprojects { p ->
+  p.afterEvaluate {
+    if (p.plugins.hasPlugin('com.android.application')) {
+      p.android.signingConfigs {
+        finora {
+          storeFile file(System.getenv('FINORA_STORE'))
+          storePassword System.getenv('FINORA_STORE_PW')
+          keyAlias System.getenv('FINORA_KEY_ALIAS')
+          keyPassword System.getenv('FINORA_KEY_PW')
+        }
+      }
+      p.android.buildTypes.release.signingConfig = p.android.signingConfigs.finora
+    }
+  }
+}

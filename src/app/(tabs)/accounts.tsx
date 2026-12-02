@@ -212,7 +212,7 @@ export default function AccountsScreen() {
                         {loan.name}
                       </Text>
                       <Text variant="caption" tone="muted" numberOfLines={1}>
-                        EMI {formatMoney(loan.status.emiMinor, currency)}
+                        {loan.status.nextEmiDate ? 'Next EMI' : 'EMI'} {formatMoney(loan.status.nextDueMinor ?? loan.status.emiMinor, currency)}
                         {loan.status.nextEmiDate ? ` · next ${formatDay(loan.status.nextEmiDate)}` : ' · paid off'}
                       </Text>
                     </View>

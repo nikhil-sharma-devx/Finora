@@ -26,6 +26,7 @@ import { WidgetBridge } from '@/features/widget/widget-bridge';
 import { MonthlyReviewScheduler } from '@/features/insights/monthly-review-schedule';
 import { UnusualSpendingWatcher } from '@/features/insights/unusual-alerts';
 import { NotificationRouter } from '@/features/notifications/notification-router';
+import { MemeScheduler } from '@/features/roast/meme-schedule';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -72,11 +73,16 @@ export default function RootLayout() {
                   <NotificationRouter />
                   <UnusualSpendingWatcher />
                   <MonthlyReviewScheduler />
+                  <MemeScheduler />
                   <ScreenErrorBoundary>
                   <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.background } }}>
                     <Stack.Screen name="(tabs)" />
                     <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
                     <Stack.Screen name="transaction" options={modal} />
+                    <Stack.Screen name="tools" options={{ headerShown: false }} />
+                    <Stack.Screen name="add" options={{ headerShown: false, animation: 'none' }} />
+                    <Stack.Screen name="quick-cash" options={{ headerShown: false, animation: 'none' }} />
+                    <Stack.Screen name="quick-repeat" options={{ headerShown: false, animation: 'none' }} />
                     <Stack.Screen name="budget" options={modal} />
                     <Stack.Screen name="account-form" options={modal} />
                     <Stack.Screen name="card-payment" options={modal} />

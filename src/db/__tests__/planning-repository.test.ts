@@ -124,7 +124,7 @@ describe('goals and loans', () => {
     const db = await makeMigratedDb();
     const id = await saveLoan(
       db,
-      { name: 'Car loan', lender: 'HDFC', principalMinor: 100000000, annualRateBp: 1000, tenureMonths: 60, firstEmiDate: '2026-01-05', accountId: null },
+      { name: 'Car loan', lender: 'HDFC', principalMinor: 100000000, annualRateBp: 1000, tenureMonths: 60, firstEmiDate: '2026-01-05', accountId: null, processingFeeMinor: 0, processingFeeMode: 'first' },
       '2026-11-28',
     );
     const [loan] = await listLoans(db, '2026-11-28');

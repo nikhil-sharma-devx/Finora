@@ -40,7 +40,7 @@ const PER_100_MINOR = 10000;
 
 export function rewardStatus(s: CardSettings, spendSinceMinor: number, today: IsoDate): RewardStatus | null {
   if (s.rewardPoints === null) return null;
-  const estimated = s.earnRateX100 ? Math.floor((spendSinceMinor / PER_100_MINOR) * (s.earnRateX100 / 100)) : 0;
+  const estimated = s.earnRateX100 ? Math.floor((spendSinceMinor * s.earnRateX100) / (PER_100_MINOR * 100)) : 0;
   const points = s.rewardPoints + estimated;
   const expiring =
     s.expiringPoints && s.pointsExpireOn && s.pointsExpireOn >= today

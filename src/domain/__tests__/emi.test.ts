@@ -10,6 +10,7 @@ const base: CardEmi = {
   tenureMonths: 10,
   annualRateBp: 0,
   processingFeeMinor: 0,
+  processingFeeMode: 'first',
   firstBillDate: '2026-12-15',
   startDate: '2026-11-20',
   purchaseTxId: 'tx1',

@@ -6,7 +6,7 @@ import { CategoryPicker } from '@/components/finance';
 import { assessAffordability, type AffordabilityInput, type BudgetImpact } from '@/domain/affordability';
 import { formatDay, formatPeriod, periodOf, todayIso } from '@/domain/dates';
 import { currencySymbol, parseAmountToMinor } from '@/domain/money';
-import { DEFAULT_EMI_RATE_BP, payOptions, recommendedOption } from '@/domain/pay-options';
+import { DEFAULT_EMI_RATE_BP, payOptions, recommendedOption, type EmiFeeMode } from '@/domain/pay-options';
 import { describeReason } from '@/features/insights/afford-text';
 import { signed } from '@/features/insights/format';
 import { Columns, ScreenTitle } from '@/features/insights/ui';
@@ -29,7 +29,13 @@ function AffordScreen() {
   const [amountText, setAmountText] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [emi, setEmi] = useState({ tenureMonths: 6, annualRateBp: DEFAULT_EMI_RATE_BP, rateText: '', feeText: '' });
+  const [emi, setEmi] = useState<{ tenureMonths: number; annualRateBp: number; rateText: string; feeText: string; feeMode: EmiFeeMode }>({
+    tenureMonths: 6,
+    annualRateBp: DEFAULT_EMI_RATE_BP,
+    rateText: '',
+    feeText: '',
+    feeMode: 'first',
+  });
   const [date, setDate] = useState(todayIso);
   const { data, error } = useAffordData(date);
 
@@ -73,13 +79,14 @@ function AffordScreen() {
         tenureMonths: emi.tenureMonths,
         annualRateBp: Number.isFinite(rateBp) && rateBp >= 0 && rateBp <= 10000 ? rateBp : DEFAULT_EMI_RATE_BP,
         processingFeeMinor: feeMinor,
+        feeMode: emi.feeMode,
       },
       money,
       day: formatDay,
     });
     // money is recreated each render; the amounts are what matter here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base, result, data, amountMinor, emi.tenureMonths, rateBp, feeMinor]);
+  }, [base, result, data, amountMinor, emi.tenureMonths, rateBp, feeMinor, emi.feeMode]);
   const recommended = recommendedOption(options);
   const selected = options.find((o) => o.id === selectedId) ?? recommended ?? options[0] ?? null;
 

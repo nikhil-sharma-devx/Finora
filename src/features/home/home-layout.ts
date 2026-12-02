@@ -10,6 +10,8 @@ export const HOME_SECTIONS = [
   { id: 'salary', title: 'Salary plan', hint: 'What’s free to spend after fixed costs', icon: 'hand-coins' },
   { id: 'actions', title: 'Quick actions', hint: 'Add, transfer, import, voice', icon: 'zap' },
   { id: 'tools', title: 'Tools', hint: 'Can I afford it?, cash flow', icon: 'zap' },
+  { id: 'inhand', title: 'In-hand countdown', hint: 'What is left to spend per day until payday', icon: 'timer' },
+  { id: 'caps', title: 'Food delivery cap', hint: 'This week against your weekly limit', icon: 'utensils' },
   { id: 'upcoming', title: 'Coming up', hint: 'Bills and reminders due soon', icon: 'calendar-range' },
   { id: 'insights', title: 'Insights', hint: 'Spending pace and unusual spending', icon: 'sparkles' },
   { id: 'buckets', title: 'Needs, wants & savings', hint: 'How your money splits', icon: 'chart-pie' },

@@ -11,6 +11,12 @@ export const FINORA_WIDGET_NAME = 'FinoraSummary';
 
 /** Opens the new-transaction screen (Expo Router route `/transaction`). */
 export const ADD_TRANSACTION_URI = 'finora://transaction';
+/** Opens home with the quick-cash sheet — a one-tap ₹ entry without leaving home. */
+export const QUICK_CASH_URI = 'finora://quick-cash';
+/** Clones the last non-transfer entry with today's date and shows an Undo toast. */
+export const QUICK_REPEAT_URI = 'finora://quick-repeat';
+/** Opens the full transaction form pre-switched to Income. */
+export const QUICK_INCOME_URI = 'finora://transaction?kind=income';
 
 /** Widgets at least this tall (dp) get the two-row layout; shorter ones fit on one row. */
 export const TALL_WIDGET_MIN_HEIGHT_DP = 110;

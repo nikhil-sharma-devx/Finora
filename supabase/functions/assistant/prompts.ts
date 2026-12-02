@@ -122,13 +122,42 @@ export const QUERY_SCHEMA = {
   required: ['kind', 'categoryIds', 'accountIds', 'dateFrom', 'dateTo', 'text', 'minAmount', 'maxAmount', 'aggregate', 'groupBy'],
 };
 
-/** Body for POST .../models/{model}:generateContent. */
-export function geminiBody(instructions: string, parts: unknown[], schema: unknown) {
+/** Body for POST .../models/{model}:generateContent. Voice and query stay at temperature 0; playful text asks for more. */
+export function geminiBody(instructions: string, parts: unknown[], schema: unknown, temperature = 0) {
   return {
     systemInstruction: { parts: [{ text: instructions }] },
     contents: [{ role: 'user', parts }],
-    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: schema, temperature: 0 },
+    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: schema, temperature },
   };
+}
+
+// ---------------------------------------------------------------- playful text (roasts, memes, payday tips)
+
+export const FLAVOUR_KINDS = ['roast', 'meme', 'payday-tip'] as const;
+export const FLAVOUR_LANGUAGES = ['en', 'hi', 'hinglish'] as const;
+export const FLAVOUR_TEMPERATURE = 0.9;
+export const MAX_FLAVOUR_LINES = 8;
+
+export const FLAVOUR_INSTRUCTIONS = `You write short, playful lines for a personal money app used by young Indians in their first job.
+
+Rules:
+- "roast": a gentle, friendly tease about spending habits, like a close friend would. Never cruel, never about the person's body, family, religion or income.
+- "meme": a relatable one-line money joke (salary, rent, EMI, month-end, UPI, chai, Swiggy). No names of real people.
+- "payday-tip": one practical, kind sentence about what to do when salary arrives (pay fixed bills, save first, plan the month). No specific investment products, funds, stocks or returns.
+- Language "en" is simple English, "hinglish" is Hindi written in the Roman script as Indians type it, "hi" is Hindi in Devanagari.
+- Each line is at most 140 characters, has no hashtags and uses at most one emoji.
+- Use the facts only as hints (counts and flags). Never invent amounts, merchants, names or dates.
+- Return exactly the requested number of different lines.`;
+
+export const FLAVOUR_SCHEMA = {
+  type: 'object',
+  properties: { lines: { type: 'array', items: { type: 'string' } } },
+  required: ['lines'],
+};
+
+export function flavourParts(kind: string, language: string, facts: Record<string, number | boolean>, count: number): unknown[] {
+  const factText = Object.entries(facts).map(([k, v]) => `${k}: ${v}`).join('\n');
+  return [{ text: `Kind: ${kind}\nLanguage: ${language}\nNumber of lines: ${count}\nFacts:\n${factText || '(none)'}` }];
 }
 
 export function voiceParts(ctx: PromptContext, audio: { mimeType: string; data: string }): unknown[] {

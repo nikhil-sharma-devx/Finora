@@ -1,14 +1,14 @@
 -- Daily recurring items (auto fare, milk, newspaper), and per-card preferences: the share of the limit the
 -- user is comfortable using (for "Can I afford it?") and reward points. Only adds things: existing rows and
 -- older app versions are unaffected. Same conventions as earlier migrations: composite key per user,
--- own-rows RLS, server timestamp for incremental pull.
+-- own-rows RLS, server timestamp for incremental pull. Written to be safe to re-run.
 
 alter table public.recurring_rules drop constraint if exists recurring_rules_frequency_check;
 alter table public.recurring_rules
   add constraint recurring_rules_frequency_check
   check (frequency in ('daily', 'weekly', 'monthly', 'quarterly', 'yearly'));
 
-create table public.card_settings (
+create table if not exists public.card_settings (
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
   -- The card's account id.
   id text not null,
@@ -26,13 +26,17 @@ create table public.card_settings (
   primary key (user_id, id)
 );
 
-create index card_settings_pull_idx on public.card_settings (user_id, server_updated_at);
+create index if not exists card_settings_pull_idx on public.card_settings (user_id, server_updated_at);
+drop trigger if exists card_settings_touch on public.card_settings;
 create trigger card_settings_touch before insert or update on public.card_settings
   for each row execute function public.finora_touch_row();
 
 alter table public.card_settings enable row level security;
+drop policy if exists "own rows: select" on public.card_settings;
 create policy "own rows: select" on public.card_settings for select to authenticated using ((select auth.uid()) = user_id);
+drop policy if exists "own rows: insert" on public.card_settings;
 create policy "own rows: insert" on public.card_settings for insert to authenticated with check ((select auth.uid()) = user_id);
+drop policy if exists "own rows: update" on public.card_settings;
 create policy "own rows: update" on public.card_settings for update to authenticated
   using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 grant select, insert, update on public.card_settings to authenticated;

@@ -55,6 +55,11 @@ describe('EMI plan', () => {
     expect(plan.monthlyMinor).toBe(406162); // ₹4,061.62 at 15% a year over 12 months
     expect(plan.totalInterestMinor).toBe(406162 * 12 - 4500000);
     expect(plan.fixedRatioAfter).toBeNull(); // no income known
+    expect(plan.feeMode).toBe('first');
+    expect(plan.monthlyProjection).toHaveLength(12);
+    // Fee defaults to landing on the first month alongside the EMI payment itself.
+    expect(plan.monthlyProjection[0].extraMinor).toBe(406162 + 19900);
+    expect(plan.monthlyProjection[1].extraMinor).toBe(406162);
   });
 
   it('finds the bill that a purchase today lands on', () => {

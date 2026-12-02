@@ -2,7 +2,7 @@
 import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
-import { listGoals, upcomingOccurrences } from '@/db/planning-repository';
+import { listGoals, loanInstalmentAmounts, upcomingOccurrences } from '@/db/planning-repository';
 import { getMonthSummary } from '@/db/repository';
 import { goalMonthlyNeedMinor } from '@/domain/affordability';
 import { daysBetween } from '@/domain/credit-card';
@@ -40,13 +40,20 @@ export function SalaryPlanCard({ currency }: { currency: CurrencyCode }) {
     const today = todayIso();
     const period = currentPeriod();
     const { end } = periodRange(period);
-    const [monthly, summary, goals] = await Promise.all([loadMonthlyPicture(db, today), getMonthSummary(db, period), listGoals(db)]);
+    const [monthly, summary, goals, amountFor] = await Promise.all([
+      loadMonthlyPicture(db, today),
+      getMonthSummary(db, period),
+      listGoals(db),
+      loanInstalmentAmounts(db, today),
+    ]);
     const fixedStillDue = upcomingOccurrences(
       monthly.rules.filter((r) => r.kind === 'expense'),
       today,
       end,
+      amountFor,
     )
-      .filter((u) => u.date >= today)
+      // Overdue reminders are still unpaid, so they still count as due.
+      .filter((u) => u.date >= today || (u.rule.mode === 'remind' && u.overdue))
       .reduce((sum, u) => sum + u.amountMinor, 0);
     return salaryPlan({
       incomeMinor: Math.max(monthly.incomeMinor, summary.incomeMinor),

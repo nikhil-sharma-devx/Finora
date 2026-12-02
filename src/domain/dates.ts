@@ -1,18 +1,50 @@
 /**
  * Calendar dates are stored as "YYYY-MM-DD" strings (no time zone), which sort
  * correctly as text and avoid off-by-one-day bugs from UTC conversion.
+ *
+ * Finora is an Indian app, so "today" is always IST (UTC+5:30), regardless of
+ * the device's own time zone. On an emulator or shared ROM that reports UTC,
+ * the rollover at midnight IST still lands on the right calendar day.
  */
 
 export type IsoDate = string;
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
+/** IST is UTC+5:30, no daylight saving — so a constant offset is correct. */
+const IST_OFFSET_MINUTES = 330;
+
+/** Date adjusted into IST so UTC getters read off the IST calendar day. */
+function toIst(date: Date): Date {
+  return new Date(date.getTime() + IST_OFFSET_MINUTES * 60_000);
+}
+
 export function toIsoDate(date: Date): IsoDate {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 export function todayIso(): IsoDate {
-  return toIsoDate(new Date());
+  const ist = toIst(new Date());
+  return `${ist.getUTCFullYear()}-${pad(ist.getUTCMonth() + 1)}-${pad(ist.getUTCDate())}`;
+}
+
+/** A time of day, "HH:MM" on a 24-hour clock, read as IST wall-clock time. */
+export type IsoTime = string;
+
+/** The current time in IST as "HH:MM", whatever the device's own time zone is. */
+export function nowIstTime(): IsoTime {
+  const ist = toIst(new Date());
+  return `${pad(ist.getUTCHours())}:${pad(ist.getUTCMinutes())}`;
+}
+
+export function isValidTime(value: string | null | undefined): value is IsoTime {
+  return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+/** "14:35" -> "2:35 PM". */
+export function formatTime(time: IsoTime): string {
+  const [h, m] = time.split(':').map(Number);
+  return `${h % 12 === 0 ? 12 : h % 12}:${pad(m)} ${h < 12 ? 'AM' : 'PM'}`;
 }
 
 export function isValidYmd(year: number, month: number, day: number): boolean {

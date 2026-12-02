@@ -7,6 +7,7 @@ import { getAllMonthTotals, getCategoryBuckets, getCategoryTotals, getMonthlyCat
 import { listTaggedTransactions, moneyHistory } from '@/db/planning-repository';
 import { getYearByCategory, getYearByMonth, listCategories, type MonthTotals } from '@/db/repository';
 import { BUCKET_TARGET, bucketSplit } from '@/domain/buckets';
+import { daysBetween } from '@/domain/credit-card';
 import { currentPeriod, periodRange, MONTH_NAMES, shiftMonth, todayIso } from '@/domain/dates';
 import { extractTags, TAX_TAGS } from '@/domain/merchant';
 import { categoryTrends } from '@/domain/trends';
@@ -66,7 +67,7 @@ export default function ReportsScreen() {
     const trends = categoryTrends({
       current: monthly.get(now) ?? [],
       history: Array.from({ length: TREND_HISTORY }, (_, i) => monthly.get(shiftMonth(now, -(i + 1))) ?? []),
-      progress: Number(today.slice(8)) / Number(periodRange(now).end.slice(8)),
+      progress: (daysBetween(periodRange(now).start, today) + 1) / (daysBetween(periodRange(now).start, periodRange(now).end) + 1),
     })
       .filter((tr) => tr.currentMinor > 0 || tr.averageMinor > 0)
       .slice(0, TREND_ROWS)

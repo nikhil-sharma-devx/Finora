@@ -2,11 +2,12 @@ import * as Crypto from 'expo-crypto';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { DEFAULT_CATEGORIES } from '@/domain/categories';
-import { periodRange, type IsoDate, type MonthKey } from '@/domain/dates';
+import { isValidTime, nowIstTime, periodRange, todayIso, type IsoDate, type MonthKey } from '@/domain/dates';
 import type { Budget, Category, NewTransaction, Transaction, TransactionInput, TxKind } from '@/domain/types';
 
 import { emitLocalChange } from './changes';
 import { budgetId, importedTransactionId } from './ids';
+import { TOOL_TABLES } from './tool-tables';
 
 export interface TransactionRow {
   id: string;
@@ -17,6 +18,7 @@ export interface TransactionRow {
   to_account_id: string | null;
   note: string;
   occurred_on: string;
+  occurred_time: string | null;
   source: Transaction['source'];
   dedupe_key: string | null;
   created_at: string;
@@ -33,6 +35,7 @@ export function toTransaction(row: TransactionRow): Transaction {
     toAccountId: row.to_account_id,
     note: row.note,
     occurredOn: row.occurred_on,
+    occurredTime: row.occurred_time,
     source: row.source,
     dedupeKey: row.dedupe_key,
     createdAt: row.created_at,
@@ -40,12 +43,16 @@ export function toTransaction(row: TransactionRow): Transaction {
   };
 }
 
-export const TX_COLUMNS = `id, kind, amount_minor, category_id, account_id, to_account_id, note, occurred_on, source, dedupe_key, created_at, updated_at`;
+export const TX_COLUMNS = `id, kind, amount_minor, category_id, account_id, to_account_id, note, occurred_on, occurred_time, source, dedupe_key, created_at, updated_at`;
 
 /**
  * Active categories, in display order. Pass `includeArchived` when building a
  * lookup for existing transactions, so archived categories still show by name.
  */
+/** The server accepts notes up to 500 characters; a longer one (e.g. a merged bank narration) would block every upload. */
+const NOTE_MAX = 500;
+const clipNote = (note: string) => (note.length > NOTE_MAX ? note.slice(0, NOTE_MAX) : note);
+
 export async function listCategories(db: SQLiteDatabase, options: { includeArchived?: boolean } = {}): Promise<Category[]> {
   return db.getAllAsync<Category>(
     `SELECT id, name, kind, icon, color FROM categories
@@ -167,7 +174,7 @@ export async function listTransactions(
   const rows = await db.getAllAsync<TransactionRow>(
     `SELECT ${TX_COLUMNS} FROM transactions
      WHERE deleted_at IS NULL AND occurred_on BETWEEN ? AND ?
-     ORDER BY occurred_on DESC, created_at DESC`,
+     ORDER BY occurred_on DESC, COALESCE(occurred_time, '') DESC, created_at DESC`,
     [range.start, range.end],
   );
   return rows.map(toTransaction);
@@ -175,7 +182,7 @@ export async function listTransactions(
 
 export async function listAllTransactions(db: SQLiteDatabase): Promise<Transaction[]> {
   const rows = await db.getAllAsync<TransactionRow>(
-    `SELECT ${TX_COLUMNS} FROM transactions WHERE deleted_at IS NULL ORDER BY occurred_on, created_at`,
+    `SELECT ${TX_COLUMNS} FROM transactions WHERE deleted_at IS NULL ORDER BY occurred_on, COALESCE(occurred_time, ''), created_at`,
   );
   return rows.map(toTransaction);
 }
@@ -225,13 +232,19 @@ export function validateTransaction(input: TransactionInput): void {
   }
 }
 
+/** The time to store: what was given, or "now" for a manual entry dated today; imports and backdated entries have none. */
+function timeToStore(input: NewTransaction): string | null {
+  if (input.occurredTime !== undefined) return isValidTime(input.occurredTime) ? input.occurredTime : null;
+  return (input.source ?? 'manual') === 'manual' && input.occurredOn === todayIso() ? nowIstTime() : null;
+}
+
 export async function createTransaction(db: SQLiteDatabase, input: NewTransaction): Promise<string> {
   validateTransaction(input);
   const id = Crypto.randomUUID();
   const now = new Date().toISOString();
   await db.runAsync(
-    `INSERT INTO transactions (id, kind, amount_minor, category_id, account_id, to_account_id, note, occurred_on, source, dedupe_key, created_at, updated_at, dirty)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+    `INSERT INTO transactions (id, kind, amount_minor, category_id, account_id, to_account_id, note, occurred_on, occurred_time, source, dedupe_key, created_at, updated_at, dirty)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
     [
       id,
       input.kind,
@@ -239,8 +252,9 @@ export async function createTransaction(db: SQLiteDatabase, input: NewTransactio
       input.kind === 'transfer' ? null : input.categoryId,
       input.accountId,
       input.kind === 'transfer' ? input.toAccountId : null,
-      input.note,
+      clipNote(input.note),
       input.occurredOn,
+      timeToStore(input),
       input.source ?? 'manual',
       input.dedupeKey ?? null,
       now,
@@ -259,7 +273,7 @@ export async function updateTransaction(
   validateTransaction(input);
   await db.runAsync(
     `UPDATE transactions SET kind = ?, amount_minor = ?, category_id = ?, account_id = ?, to_account_id = ?, note = ?,
-       occurred_on = ?, updated_at = ?, dirty = 1
+       occurred_on = ?, occurred_time = CASE WHEN ? = 1 THEN ? ELSE occurred_time END, updated_at = ?, dirty = 1
      WHERE id = ?`,
     [
       input.kind,
@@ -267,8 +281,10 @@ export async function updateTransaction(
       input.kind === 'transfer' ? null : input.categoryId,
       input.accountId,
       input.kind === 'transfer' ? input.toAccountId : null,
-      input.note,
+      clipNote(input.note),
       input.occurredOn,
+      input.occurredTime === undefined ? 0 : 1,
+      isValidTime(input.occurredTime) ? input.occurredTime : null,
       new Date().toISOString(),
       id,
     ],
@@ -322,7 +338,7 @@ export async function importTransactions(db: SQLiteDatabase, items: readonly New
           item.kind === 'transfer' ? null : item.categoryId,
           item.accountId,
           item.kind === 'transfer' ? item.toAccountId : null,
-          item.note,
+          clipNote(item.note),
           item.occurredOn,
           item.dedupeKey ?? null,
           now,
@@ -438,7 +454,13 @@ export async function countPendingChanges(db: SQLiteDatabase): Promise<number> {
           + (SELECT COUNT(*) FROM card_settings WHERE dirty = 1)
           + (SELECT COUNT(*) FROM split_shares WHERE dirty = 1)
           + (SELECT COUNT(*) FROM categories WHERE dirty = 1)
-          + (SELECT COUNT(*) FROM category_rules WHERE dirty = 1) AS n`,
+          + (SELECT COUNT(*) FROM category_rules WHERE dirty = 1)
+          + (SELECT COUNT(*) FROM reimbursements WHERE dirty = 1)
+          + (SELECT COUNT(*) FROM credit_scores WHERE dirty = 1)
+          + (SELECT COUNT(*) FROM cooldown_items WHERE dirty = 1)
+          + (SELECT COUNT(*) FROM worth_it_reviews WHERE dirty = 1)
+          + (SELECT COUNT(*) FROM journal_entries WHERE dirty = 1)
+          + (SELECT COUNT(*) FROM snapshots WHERE dirty = 1) AS n`,
   );
   return row?.n ?? 0;
 }
@@ -464,7 +486,10 @@ export async function wipeLocalData(db: SQLiteDatabase): Promise<void> {
       DELETE FROM captures;
       DELETE FROM people;
       DELETE FROM categories;
-      DELETE FROM settings WHERE key LIKE 'sync_%' OR key LIKE 'budget_alert:%';
+      DELETE FROM settings WHERE key LIKE 'sync_%' OR key LIKE 'budget_alert:%' OR key LIKE 'tool_%'
+        OR key LIKE 'streak_%' OR key LIKE 'unusual_alerted%'
+        OR key IN ('my_upi_id', 'last_account_id', 'last_cash_account_id', 'big_spend_threshold_minor');
+      ${TOOL_TABLES.map((table) => `DELETE FROM ${table};`).join('\n      ')}
     `);
     const now = new Date().toISOString();
     for (const [index, c] of DEFAULT_CATEGORIES.entries()) {

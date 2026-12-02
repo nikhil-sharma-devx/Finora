@@ -12,7 +12,7 @@ describe('changing one month of a loan', () => {
     // Slice-style: ₹60,000 over 6 months from 5 Dec.
     const id = await saveLoan(
       db,
-      { name: 'Slice', lender: 'Slice', principalMinor: 6000000, annualRateBp: 1800, tenureMonths: 6, firstEmiDate: '2026-12-05', accountId: null },
+      { name: 'Slice', lender: 'Slice', principalMinor: 6000000, annualRateBp: 1800, tenureMonths: 6, firstEmiDate: '2026-12-05', accountId: null, processingFeeMinor: 0, processingFeeMode: 'first' },
       TODAY,
     );
     const regular = (await listLoans(db, TODAY))[0].status.emiMinor;

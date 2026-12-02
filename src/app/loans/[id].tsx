@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import { listLoans, setLoanInstalmentAmount } from '@/db/planning-repository';
-import { formatDay, todayIso } from '@/domain/dates';
+import { formatDay, monthOf, todayIso } from '@/domain/dates';
 import { amortisation } from '@/domain/loans';
 import { currencySymbol, minorToPlain, parseAmountToMinor } from '@/domain/money';
 import { useFormatMoney } from '@/features/privacy/privacy';
@@ -60,14 +60,23 @@ export default function LoanDetailScreen() {
   }
 
   const { status } = data;
+  const today = todayIso();
   const repaid = (data.principalMinor - status.outstandingPrincipalMinor) / data.principalMinor;
   const overrides = data.emiOverrides ?? {};
-  const upcoming = amortisation(data)
-    .map((row, i) => ({ ...row, number: i + 1 }))
-    .slice(status.paidInstallments, status.paidInstallments + (showAll ? UPCOMING_ALL : UPCOMING));
+  const scheduleAll = amortisation(data).map((row, i) => ({ ...row, number: i + 1 }));
+  const upcoming = scheduleAll.slice(status.paidInstallments, status.paidInstallments + (showAll ? UPCOMING_ALL : UPCOMING));
   const remainingCount = status.remainingInstallments;
+  // This calendar month's instalment and whether the assumed-on-time schedule has already covered it.
+  const thisMonthRows = scheduleAll.filter((r) => monthOf(r.date) === monthOf(today));
+  const thisMonth = thisMonthRows[0] ?? null;
+  const thisMonthPaid = thisMonth ? status.paidInstallments >= thisMonth.number : false;
+  const totalRepaidPct = Math.round(repaid * 100);
+  const milestones = [25, 50, 75, 100] as const;
+  const milestone = milestones.filter((m) => totalRepaidPct >= m).pop() ?? null;
   const facts: [string, string][] = [
-    ['EMI', formatMinor(status.emiMinor, currency)],
+    ['Regular EMI', formatMinor(status.emiMinor, currency)],
+    ...(status.nextDueMinor !== null && status.nextDueMinor !== status.emiMinor ? [['Next EMI due', formatMinor(status.nextDueMinor, currency)] as [string, string]] : []),
+    ...(status.totalFeeMinor > 0 ? [['Processing fee', formatMinor(status.totalFeeMinor, currency)] as [string, string]] : []),
     ['Interest rate', `${data.annualRateBp / 100}% a year`],
     ['Next EMI', status.nextEmiDate ? formatDay(status.nextEmiDate) : 'Paid off'],
     ['Ends', formatDay(status.endDate)],
@@ -110,6 +119,39 @@ export default function LoanDetailScreen() {
           ))}
         </View>
       </Card>
+
+      {thisMonth && (
+        <Card style={{ backgroundColor: thisMonthPaid ? t.incomeSoft : t.primarySoft, borderColor: thisMonthPaid ? t.income : t.primary }}>
+          <Text variant="caption" tone={thisMonthPaid ? 'income' : 'primary'}>
+            This month&apos;s EMI
+          </Text>
+          <View style={styles.monthRow}>
+            <Text variant="title" tone={thisMonthPaid ? 'income' : 'primary'} tabular>
+              {formatMinor(thisMonth.emiMinor, currency)}
+            </Text>
+            <Pill label={thisMonthPaid ? 'Paid' : 'Due'} tone={thisMonthPaid ? 'success' : 'warning'} />
+          </View>
+          <ProgressBar value={thisMonthPaid ? 1 : 0} color={thisMonthPaid ? t.income : t.primary} />
+          <Text variant="caption" tone={thisMonthPaid ? 'income' : 'muted'}>
+            {thisMonthPaid
+              ? `100% paid for ${formatDay(thisMonth.date).slice(0, -5)}. Great going — one more EMI off the list!`
+              : `0% paid — EMI falls on ${formatDay(thisMonth.date)}.`}
+          </Text>
+        </Card>
+      )}
+
+      {milestone !== null && (
+        <Card style={{ backgroundColor: t.surfaceAlt }}>
+          <Text variant="label" tone="primary">
+            🎉 {milestone === 100 ? 'Loan fully repaid' : `${milestone}% of this loan is already behind you`}
+          </Text>
+          <Text variant="caption" tone="muted">
+            {milestone === 100
+              ? 'Every EMI done. Nothing more to pay here.'
+              : `${status.paidInstallments} of ${data.tenureMonths} EMIs done. Keep it up!`}
+          </Text>
+        </Card>
+      )}
 
       {upcoming.length > 0 && (
         <>
@@ -179,4 +221,5 @@ const styles = StyleSheet.create({
   list: { paddingHorizontal: space.lg, gap: 0 },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md },
   right: { alignItems: 'flex-end', gap: 2 },
+  monthRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, justifyContent: 'space-between' },
 });

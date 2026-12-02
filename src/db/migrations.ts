@@ -3,6 +3,12 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { DEFAULT_CATEGORIES } from '@/domain/categories';
 
 import { importedTransactionId } from './ids';
+import type { Migration } from './migration-types';
+import { V15_MIGRATIONS } from './migrations-v15';
+import { V16_MIGRATIONS } from './migrations-v16';
+import { V17_MIGRATIONS } from './migrations-v17';
+import { V18_MIGRATIONS } from './migrations-v18';
+import { V19_MIGRATIONS } from './migrations-v19';
 
 export const DATABASE_NAME = 'finora.db';
 
@@ -10,7 +16,7 @@ export const DATABASE_NAME = 'finora.db';
  * Every synced table has text UUID ids, updated_at and a soft-delete
  * deleted_at column, so Phase 2 cloud sync can merge rows by timestamp.
  */
-const MIGRATIONS: readonly ((db: SQLiteDatabase) => Promise<void>)[] = [
+const BASE_MIGRATIONS: readonly Migration[] = [
   async (db) => {
     await db.execAsync(`
       CREATE TABLE categories (
@@ -437,7 +443,28 @@ const MIGRATIONS: readonly ((db: SQLiteDatabase) => Promise<void>)[] = [
       CREATE INDEX ix_captures_status ON captures (status, posted_at);
     `);
   },
+
+  // v11: processing fee mode on card EMIs ('first' = charged with the first instalment, 'spread' = split evenly
+  // across every instalment) and processing fees on loans (so the loan plan can show its real cost).
+  async (db) => {
+    await db.execAsync(`
+      ALTER TABLE card_emis ADD COLUMN processing_fee_mode TEXT NOT NULL DEFAULT 'first'
+        CHECK (processing_fee_mode IN ('first', 'spread'));
+      ALTER TABLE loans ADD COLUMN processing_fee_minor INTEGER NOT NULL DEFAULT 0
+        CHECK (processing_fee_minor >= 0);
+      ALTER TABLE loans ADD COLUMN processing_fee_mode TEXT NOT NULL DEFAULT 'first'
+        CHECK (processing_fee_mode IN ('first', 'spread'));
+    `);
+  },
+  // v12: the time of day a transaction happened ("HH:MM", IST). Optional: older rows and imports have none,
+  // and every date query keeps using occurred_on alone.
+  async (db) => {
+    await db.execAsync(`ALTER TABLE transactions ADD COLUMN occurred_time TEXT;`);
+  },
 ];
+
+/** Base schema first, then each app version's own migrations in a fixed order (user_version is a position in this list). */
+const MIGRATIONS: readonly Migration[] = [...BASE_MIGRATIONS, ...V15_MIGRATIONS, ...V16_MIGRATIONS, ...V17_MIGRATIONS, ...V18_MIGRATIONS, ...V19_MIGRATIONS];
 
 export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
   await db.execAsync(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;`);

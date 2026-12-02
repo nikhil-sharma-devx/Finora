@@ -27,6 +27,8 @@ export interface Transaction {
   toAccountId: string | null;
   note: string;
   occurredOn: IsoDate;
+  /** "HH:MM" in IST, or null for entries without a known time (imports, entries from before v1.4). */
+  occurredTime: string | null;
   source: TxSource;
   /** Set for imported rows so the same statement line is never imported twice. */
   dedupeKey: string | null;
@@ -37,7 +39,10 @@ export interface Transaction {
 export type TransactionInput = Pick<
   Transaction,
   'kind' | 'amountMinor' | 'categoryId' | 'accountId' | 'toAccountId' | 'note' | 'occurredOn'
->;
+> & {
+  /** Left out: a new manual entry dated today gets the current IST time; anything else gets none. */
+  occurredTime?: string | null;
+};
 
 export type NewTransaction = TransactionInput & {
   source?: TxSource;

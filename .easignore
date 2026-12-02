@@ -1,0 +1,68 @@
+# EAS Build upload rules. Same as .gitignore, EXCEPT .env and google-services.json,
+# which stay out of git but must reach the cloud build (Supabase keys, Firebase config).
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+example
+
+# generated native folders
+/ios
+/android
+
+# Supabase
+supabase/.temp/
+supabase/.branches/
+supabase/functions/.env*
+!supabase/functions/.env.example
+
+# Downloaded build outputs
+release/
+
+# Firebase service-account keys (FCM V1 push). Secret: never commit.
+*-firebase-adminsdk-*.json
+
+
+# IDE
+.idea/
+
+# Android signing key downloaded from EAS for local builds (never commit)
+credentials.json
+credentials/
+
+# Native module build output
+modules/*/android/build/

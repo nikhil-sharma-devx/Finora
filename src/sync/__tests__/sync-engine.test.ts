@@ -41,7 +41,7 @@ function makeDb(): SQLiteDatabase {
   return db as unknown as SQLiteDatabase;
 }
 
-const TIMESTAMP_COLUMNS = ['created_at', 'updated_at', 'deleted_at', 'server_updated_at'];
+const TIMESTAMP_COLUMNS = ['created_at', 'updated_at', 'deleted_at', 'server_updated_at', 'wanted_at', 'resolved_at'];
 /** Postgres returns timestamptz as "...+00:00", not "...Z". */
 const pgFormat = (iso: unknown) => (typeof iso === 'string' ? new Date(iso).toISOString().replace('Z', '+00:00') : iso);
 
@@ -63,6 +63,12 @@ class FakeServer {
     settlements: new Map(),
     card_emis: new Map(),
     card_settings: new Map(),
+    reimbursements: new Map(),
+    credit_scores: new Map(),
+    cooldown_items: new Map(),
+    worth_it_reviews: new Map(),
+    journal_entries: new Map(),
+    snapshots: new Map(),
   };
   private tick = 0;
   /** Runs during an upload, to simulate the user editing while a sync is in flight. */

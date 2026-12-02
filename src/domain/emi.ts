@@ -11,6 +11,7 @@
 import { amortisation, emiMinor } from './loans';
 import { lastStatementDate, nextStatementDate } from './credit-card';
 import type { IsoDate } from './dates';
+import type { EmiFeeMode } from './pay-options';
 
 export interface CardEmi {
   id: string;
@@ -22,8 +23,9 @@ export interface CardEmi {
   tenureMonths: number;
   /** Yearly interest in basis points; 0 for a no-cost EMI. */
   annualRateBp: number;
-  /** One-time fee, charged with the first instalment (0 if none). */
+  /** One-time fee (0 if none) — billed in full with the first instalment ('first') or split evenly across them ('spread'). */
   processingFeeMinor: number;
+  processingFeeMode: EmiFeeMode;
   /** The statement date that bills the first instalment. */
   firstBillDate: IsoDate;
   /** From this date the card's balance includes the principal (purchase date, or the balance date for a running EMI). */
@@ -106,7 +108,10 @@ export function runningEmiBalanceMinor(emis: readonly CardEmi[], statementDay: n
 }
 
 export interface EmiProgress {
+  /** The regular instalment (principal + interest), without the processing fee. */
   monthlyMinor: number;
+  /** What the next statement really asks for, with its share of the processing fee; null once finished. */
+  nextDueMinor: number | null;
   billedCount: number;
   remainingCount: number;
   /** Principal still to come on future statements. */
@@ -123,6 +128,7 @@ export function emiProgress(emi: CardEmi, statementDay: number, today: IsoDate):
   const billed = schedule.filter((row) => row.billDate <= today);
   return {
     monthlyMinor: schedule[0]?.emiMinor ?? 0,
+    nextDueMinor: schedule[billed.length] ? schedule[billed.length].emiMinor + feeForInstalment(emi, billed.length + 1) : null,
     billedCount: billed.length,
     remainingCount: schedule.length - billed.length,
     remainingPrincipalMinor: billed.at(-1)?.remainingAfterMinor ?? emi.principalMinor,
@@ -141,4 +147,16 @@ export function validateEmi(input: { name: string; principalMinor: number; tenur
   if (!(input.annualRateBp >= 0 && input.annualRateBp <= 10000)) return 'Enter the yearly interest rate, 0 to 100 (0 for a no-cost EMI).';
   if (!(input.processingFeeMinor >= 0)) return 'The processing fee cannot be negative.';
   return null;
+}
+
+/** Processing fee that a given instalment carries, following the fee mode. */
+export function feeForInstalment(emi: Pick<CardEmi, 'processingFeeMinor' | 'processingFeeMode' | 'tenureMonths'>, instalmentNumber: number): number {
+  if (emi.processingFeeMinor <= 0) return 0;
+  if (emi.processingFeeMode === 'spread') {
+    // Spread evenly; the last instalment absorbs rounding so the total matches exactly.
+    const perMonth = Math.floor(emi.processingFeeMinor / emi.tenureMonths);
+    if (instalmentNumber < emi.tenureMonths) return perMonth;
+    return emi.processingFeeMinor - perMonth * (emi.tenureMonths - 1);
+  }
+  return instalmentNumber === 1 ? emi.processingFeeMinor : 0;
 }
