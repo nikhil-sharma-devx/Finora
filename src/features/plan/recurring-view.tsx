@@ -6,8 +6,9 @@ import { listAccounts } from '@/db/accounts-repository';
 import { listEmis } from '@/db/emi-repository';
 import { listRecurring, loanInstalmentAmounts } from '@/db/planning-repository';
 import { listCategories } from '@/db/repository';
-import { formatDay, todayIso } from '@/domain/dates';
+import { formatDay, formatMonth, monthOf, monthRange, shiftMonth, todayIso } from '@/domain/dates';
 import { emiProgress, type CardEmi, type EmiProgress } from '@/domain/emi';
+import { fixedCostsBetween } from '@/domain/fixed-costs';
 import { FREQUENCY_LABEL, monthlyEquivalentMinor } from '@/domain/recurrence';
 import { useFormatMoney } from '@/features/privacy/privacy';
 import { useSettings } from '@/features/settings/settings-context';
@@ -37,7 +38,18 @@ export function RecurringView() {
       if (!card?.statementDay) continue;
       cardEmis.push({ emi, p: emiProgress(emi, card.statementDay, today), card: card.name });
     }
-    return { rules, nextAmounts, categories: new Map(categories.map((c) => [c.id, c])), cardEmis };
+    const next = monthRange(shiftMonth(monthOf(today), 1));
+    const nextMonthItems = fixedCostsBetween(
+      rules,
+      amountFor,
+      emis.flatMap((emi) => {
+        const statementDay = cards.get(emi.accountId)?.statementDay;
+        return statementDay ? [{ emi, statementDay }] : [];
+      }),
+      next.start,
+      next.end,
+    );
+    return { rules, nextAmounts, categories: new Map(categories.map((c) => [c.id, c])), cardEmis, nextMonthItems, nextMonth: shiftMonth(monthOf(today), 1) };
   }, []);
 
   if (!data) return <Skeleton height={200} radius={radius.lg} />;
@@ -57,12 +69,13 @@ export function RecurringView() {
 
   const active = data.rules.filter((r) => r.nextDue);
   const ended = data.rules.filter((r) => !r.nextDue);
-  const monthlyOut = active.filter((r) => r.kind === 'expense').reduce((s, r) => s + monthlyEquivalentMinor(r.amountMinor, r.frequency), 0);
+  const nextMonthTotal = data.nextMonthItems.reduce((s, i) => s + i.amountMinor, 0);
+  const nextMonthEmis = data.nextMonthItems.filter((i) => i.source === 'card-emi').reduce((s, i) => s + i.amountMinor, 0);
+  const nextMonthTransfers = data.nextMonthItems.filter((i) => i.source === 'transfer').reduce((s, i) => s + i.amountMinor, 0);
   const monthlyIn = active.filter((r) => r.kind === 'income').reduce((s, r) => s + monthlyEquivalentMinor(r.amountMinor, r.frequency), 0);
   const today = todayIso();
   const activeEmis = data.cardEmis.filter((x) => !x.p.completed);
   const doneEmis = data.cardEmis.filter((x) => x.p.completed);
-  const monthlyEmis = activeEmis.reduce((s, x) => s + x.p.monthlyMinor, 0);
 
   const renderEmi = ({ emi, p, card }: (typeof data.cardEmis)[number], i: number) => (
     <View key={emi.id}>
@@ -118,16 +131,16 @@ export function RecurringView() {
         <View style={styles.summary}>
           <View style={styles.flex}>
             <Text variant="caption" tone="muted">
-              Fixed costs a month
+              Fixed costs in {formatMonth(data.nextMonth)}
             </Text>
             <Text variant="title" tabular>
-              {formatMinor(monthlyOut + monthlyEmis, currency)}
+              {formatMinor(nextMonthTotal, currency)}
             </Text>
-            {monthlyEmis > 0 && (
-              <Text variant="caption" tone="subtle" tabular>
-                incl. {formatMinor(monthlyEmis, currency)} in card EMIs
-              </Text>
-            )}
+            <Text variant="caption" tone="subtle" tabular>
+              {data.nextMonthItems.length} {data.nextMonthItems.length === 1 ? 'payment' : 'payments'}
+              {nextMonthEmis > 0 ? ` · ${formatMinor(nextMonthEmis, currency)} card EMIs` : ''}
+              {nextMonthTransfers > 0 ? ` · ${formatMinor(nextMonthTransfers, currency)} SIPs/transfers` : ''}
+            </Text>
           </View>
           {monthlyIn > 0 && (
             <View style={styles.flex}>

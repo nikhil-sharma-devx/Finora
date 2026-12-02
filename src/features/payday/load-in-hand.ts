@@ -18,7 +18,8 @@ export async function loadInHand(db: SQLiteDatabase): Promise<InHand | null> {
   const until = lastDayBeforeSalary(nextSalaryDate(today, startDay));
   const [rules, amountFor] = await Promise.all([listRecurring(db), loanInstalmentAmounts(db, today)]);
   const upcomingSpendMinor = upcomingOccurrences(
-    rules.filter((r) => r.kind === 'expense'),
+    // Expenses and transfers such as SIPs: the same commitments the Plan page and Home count as fixed costs.
+    rules.filter((r) => r.kind !== 'income'),
     today,
     until,
     amountFor,

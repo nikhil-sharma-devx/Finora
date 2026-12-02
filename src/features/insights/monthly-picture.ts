@@ -4,10 +4,11 @@ import { listAccounts } from '@/db/accounts-repository';
 import { listEmis } from '@/db/emi-repository';
 import { listRecurring, loanInstalmentAmounts, type RecurringRule } from '@/db/planning-repository';
 import { getMonthSummary } from '@/db/repository';
-import { addDays, currentPeriod, monthOf, monthRange, periodRange, shiftMonth, type IsoDate, type MonthKey } from '@/domain/dates';
-import { emiProgress, emiSchedule, feeForInstalment, type CardEmi } from '@/domain/emi';
+import { currentPeriod, monthOf, monthRange, periodRange, shiftMonth, type IsoDate, type MonthKey } from '@/domain/dates';
+import { emiProgress, type CardEmi } from '@/domain/emi';
+import { fixedCostsBetween } from '@/domain/fixed-costs';
 import type { MonthlyPicture } from '@/domain/pay-options';
-import { monthlyEquivalentMinor, occurrencesBetween } from '@/domain/recurrence';
+import { monthlyEquivalentMinor } from '@/domain/recurrence';
 
 export interface MonthlyPictureDetail extends MonthlyPicture {
   rules: RecurringRule[];
@@ -34,7 +35,7 @@ export async function loadMonthlyPicture(db: SQLiteDatabase, today: IsoDate): Pr
   ]);
   const statementDayOf = new Map(accounts.map((a) => [a.id, a.statementDay]));
   const recurringOut = rules
-    .filter((r) => r.kind === 'expense' && r.nextDue !== null)
+    .filter((r) => r.kind !== 'income' && r.nextDue !== null)
     .reduce((sum, r) => sum + monthlyEquivalentMinor(r.amountMinor, r.frequency), 0);
   const cardEmisMonthlyMinor = emis.reduce((sum, e) => {
     const day = statementDayOf.get(e.accountId);
@@ -48,27 +49,15 @@ export async function loadMonthlyPicture(db: SQLiteDatabase, today: IsoDate): Pr
   const withIncome = history.filter((h) => h.incomeMinor > 0);
   const recordedIn = withIncome.length ? Math.round(withIncome.reduce((sum, h) => sum + h.incomeMinor, 0) / withIncome.length) : 0;
 
-  const expenseRules = rules.filter((r) => r.kind === 'expense' && r.nextDue !== null);
-  // What falls due in a calendar month from `fromDay` on: recurring expenses (loan EMIs follow their real schedule,
-  // with processing fee and changed instalments) plus card EMI instalments whose statement lands in it, fee included.
-  const fixedFrom = (monthKey: MonthKey, fromDay: IsoDate, endDay?: IsoDate): number => {
-    const range = { start: monthRange(monthKey).start, end: endDay ?? monthRange(monthKey).end };
-    let total = 0;
-    for (const rule of expenseRules) {
-      for (const date of occurrencesBetween(rule.anchorDate, rule.frequency, fromDay, range.end, rule.endDate, 60)) total += amountFor(rule, date);
-    }
-    const cutoff = addDays(fromDay, -1);
-    for (const emi of emis) {
-      const day = statementDayOf.get(emi.accountId);
-      if (!day) continue;
-      for (const row of emiSchedule(emi, day)) {
-        if (row.billDate <= cutoff) continue;
-        if (row.billDate > range.end) break;
-        total += row.emiMinor + feeForInstalment(emi, row.number);
-      }
-    }
-    return total;
-  };
+  // What falls due in a calendar month from `fromDay` on: recurring expenses and transfers such as SIPs (loan EMIs follow
+  // their real schedule, with processing fee and changed instalments) plus card EMI instalments whose statement lands in
+  // it, fee included. The Plan page uses the same function, so every screen shows the same fixed costs.
+  const cardEmis = emis.flatMap((emi) => {
+    const statementDay = statementDayOf.get(emi.accountId);
+    return statementDay ? [{ emi, statementDay }] : [];
+  });
+  const fixedFrom = (monthKey: MonthKey, fromDay: IsoDate, endDay?: IsoDate): number =>
+    fixedCostsBetween(rules, amountFor, cardEmis, fromDay, endDay ?? monthRange(monthKey).end).reduce((sum, item) => sum + item.amountMinor, 0);
   const fixedByMonth: { monthKey: MonthKey; fixedMinor: number }[] = [];
   for (let k = 0; k < PROJECTION_MONTHS; k++) {
     const monthKey = shiftMonth(monthOf(today), k);
