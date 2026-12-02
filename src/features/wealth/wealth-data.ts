@@ -1,11 +1,13 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { listAccounts } from '@/db/accounts-repository';
+import { listRecurring } from '@/db/planning-repository';
 import { getAllMonthTotals, getCategoryBuckets } from '@/db/insights-repository';
 import { getMonthSummary } from '@/db/repository';
 import { isCreditCard, netWorth } from '@/domain/accounts';
 import { bucketSplit } from '@/domain/buckets';
 import { addDays, currentPeriod, shiftMonth, todayIso } from '@/domain/dates';
+import { recurringMonthlyMinor, SIP_NAME } from '@/domain/known-amounts';
 import type { AccountWithBalance } from '@/domain/types';
 
 import { averageCompleted } from './averages';
@@ -25,6 +27,8 @@ export interface WealthData {
   emergency: EmergencyFund;
   liquidMinor: number;
   milestone: MilestoneStatus;
+  /** Monthly total of the user's recurring SIP items under Plan, to prefill the SIP wizard; null when there are none. */
+  recurringSipMinor: number | null;
   /** Null when there is no bank account. */
   idle: IdleCashStatus | null;
   /** Null when last month had no income to compare against. */
@@ -54,6 +58,7 @@ export async function loadWealth(db: SQLiteDatabase): Promise<WealthData> {
     emergency: emergencyFund(avgExpense?.averageMinor ?? null, emergencyMinor),
     liquidMinor,
     milestone: milestoneStatus(liquidMinor),
+    recurringSipMinor: recurringMonthlyMinor(await listRecurring(db), SIP_NAME),
     idle: await loadIdle(db, accounts, today),
     scorecard: scorecard(bucketSplit(lastMonth.byCategory, lastMonth.incomeMinor, bucketOverrides)),
   };

@@ -3,8 +3,11 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { listRecurring } from '@/db/planning-repository';
 import { getSetting, setSetting } from '@/db/repository';
 import { currentPeriod, formatPeriod } from '@/domain/dates';
+import { recurringMonthlyMinor, RENT_NAME, SIP_NAME } from '@/domain/known-amounts';
+import { minorToPlain } from '@/domain/money';
 import { getFlavour, type FlavourLanguage } from '@/features/ai/flavour';
 import {
   isPaydayToday,
@@ -37,6 +40,8 @@ export default function PaydayScreen() {
       done: await loadPaydayProgress(database, period),
       payday: await isPaydayToday(database),
       language: parseLanguage(await getSetting(database, PAYDAY_LANGUAGE_KEY)),
+      // Rent and SIP amounts already set up under Plan, so the buttons below do not ask for them again.
+      amounts: await listRecurring(database).then((rules) => ({ rent: recurringMonthlyMinor(rules, RENT_NAME), sip: recurringMonthlyMinor(rules, SIP_NAME) })),
     }),
     [period],
   );
@@ -55,7 +60,9 @@ export default function PaydayScreen() {
 
   function open(step: PaydayStep) {
     const { pathname, params, tab } = step.route;
-    const href = (params ? { pathname, params } : pathname) as Href;
+    const known = step.id === 'rent' ? data?.amounts.rent : step.id === 'sip' ? data?.amounts.sip : null;
+    const withAmount = params && known ? { ...params, amount: minorToPlain(known) } : params;
+    const href = (withAmount ? { pathname, params: withAmount } : pathname) as Href;
     if (tab) router.navigate(href);
     else router.push(href);
   }

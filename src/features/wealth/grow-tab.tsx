@@ -39,7 +39,11 @@ export function GrowTab({ data, onChanged }: { data: WealthData; onChanged: () =
   const { milestone, settings } = data;
 
   const [ageText, setAgeText] = useState(settings.age === null ? '' : String(settings.age));
-  const [monthlyText, setMonthlyText] = useState(settings.sip.monthlyMinor === null ? '' : minorToPlain(settings.sip.monthlyMinor).replace(/\.00$/, ''));
+  const [monthlyText, setMonthlyText] = useState(() => {
+    // What the user saved here, else the SIP they already set up under Plan, so it is never typed twice.
+    const known = settings.sip.monthlyMinor ?? data.recurringSipMinor;
+    return known === null ? '' : minorToPlain(known).replace(/\.00$/, '');
+  });
   const [returnText, setReturnText] = useState(String(settings.sip.returnPct));
 
   const age = Number(ageText);
