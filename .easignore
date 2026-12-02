@@ -63,3 +63,6 @@ release/
 # Android signing key downloaded from EAS for local builds (never commit)
 credentials.json
 credentials/
+
+# Native module build output
+modules/*/android/build/

@@ -65,3 +65,6 @@ credentials/
 # Local secrets/config: never commit. (EAS still uploads them for cloud builds, see .easignore.)
 .env
 google-services.json
+
+# Native module build output
+modules/*/android/build/
