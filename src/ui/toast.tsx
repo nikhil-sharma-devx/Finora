@@ -9,6 +9,8 @@ import { elevation, radius, space, TAB_BAR_INSET } from './theme';
 interface ToastOptions {
   message: string;
   tone?: 'success' | 'error' | 'info';
+  /** Where it appears: above the tab bar (default) or at the top of the screen, as for "Refreshed". */
+  position?: 'bottom' | 'top';
   /** e.g. "Undo" */
   action?: { label: string; onPress: () => void };
 }
@@ -53,7 +55,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {toast && (
         <Animated.View
           pointerEvents="box-none"
-          style={[styles.wrap, { bottom: TAB_BAR_INSET + insets.bottom + space.lg + 64, opacity }]}>
+          style={[styles.wrap, toast.position === 'top' ? { top: insets.top + space.md } : { bottom: TAB_BAR_INSET + insets.bottom + space.lg + 64 }, { opacity }]}>
           <View style={[styles.toast, elevation.raised]} accessibilityLiveRegion="polite" accessibilityRole="alert">
             <Icon name={icon} size={18} color={toast.tone === 'error' ? '#FF8A8C' : '#7EE2C9'} />
             <Text variant="label" color="#FFFFFF" style={styles.message} numberOfLines={2}>
