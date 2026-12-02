@@ -460,7 +460,9 @@ export async function countPendingChanges(db: SQLiteDatabase): Promise<number> {
           + (SELECT COUNT(*) FROM cooldown_items WHERE dirty = 1)
           + (SELECT COUNT(*) FROM worth_it_reviews WHERE dirty = 1)
           + (SELECT COUNT(*) FROM journal_entries WHERE dirty = 1)
-          + (SELECT COUNT(*) FROM snapshots WHERE dirty = 1) AS n`,
+          + (SELECT COUNT(*) FROM snapshots WHERE dirty = 1)
+          + (SELECT COUNT(*) FROM udhar_entries WHERE dirty = 1)
+          + (SELECT COUNT(*) FROM udhar_payments WHERE dirty = 1) AS n`,
   );
   return row?.n ?? 0;
 }

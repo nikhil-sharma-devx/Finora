@@ -162,7 +162,7 @@ export default function HomeScreen() {
     { icon: 'arrow-down-left', label: 'Income', a11y: 'Add income', onPress: () => router.push({ pathname: '/transaction', params: { kind: 'income' } }) },
     { icon: 'arrow-left-right', label: 'Transfer', a11y: 'Add transfer', onPress: () => router.push({ pathname: '/transaction', params: { kind: 'transfer' } }) },
     { icon: 'users', label: 'Split', a11y: 'Split a bill', onPress: () => router.push('/split-form') },
-    { icon: 'heart-handshake', label: 'Udhar', a11y: 'Money lent and borrowed', onPress: () => router.push('/people') },
+    { icon: 'heart-handshake', label: 'Udhar', a11y: 'Money lent and borrowed', onPress: () => router.push('/udhar') },
     { icon: 'file-up', label: 'Import', a11y: 'Import a statement', onPress: () => router.push('/import') },
     { icon: 'chart-pie', label: 'Budget', a11y: 'Open budgets', onPress: () => router.push('/budget') },
     { icon: 'lightbulb', label: 'Tools', a11y: 'Open tools', onPress: () => router.push('/tools' as Href) },

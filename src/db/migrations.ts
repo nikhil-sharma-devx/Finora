@@ -9,6 +9,7 @@ import { V16_MIGRATIONS } from './migrations-v16';
 import { V17_MIGRATIONS } from './migrations-v17';
 import { V18_MIGRATIONS } from './migrations-v18';
 import { V19_MIGRATIONS } from './migrations-v19';
+import { V20_MIGRATIONS } from './migrations-v20';
 
 export const DATABASE_NAME = 'finora.db';
 
@@ -464,7 +465,7 @@ const BASE_MIGRATIONS: readonly Migration[] = [
 ];
 
 /** Base schema first, then each app version's own migrations in a fixed order (user_version is a position in this list). */
-const MIGRATIONS: readonly Migration[] = [...BASE_MIGRATIONS, ...V15_MIGRATIONS, ...V16_MIGRATIONS, ...V17_MIGRATIONS, ...V18_MIGRATIONS, ...V19_MIGRATIONS];
+const MIGRATIONS: readonly Migration[] = [...BASE_MIGRATIONS, ...V15_MIGRATIONS, ...V16_MIGRATIONS, ...V17_MIGRATIONS, ...V18_MIGRATIONS, ...V19_MIGRATIONS, ...V20_MIGRATIONS];
 
 export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
   await db.execAsync(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;`);

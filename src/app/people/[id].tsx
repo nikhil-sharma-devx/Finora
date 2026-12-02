@@ -39,10 +39,6 @@ export default function PersonScreen() {
   const [amountText, setAmountText] = useState('');
   const [accountId, setAccountId] = useState<string | null>(null);
   const [date, setDate] = useState(todayIso);
-  // A plain udhar entry: money you gave or took with no bill behind it.
-  const [udhar, setUdhar] = useState<'gave' | 'took' | null>(null);
-  const [udharNote, setUdharNote] = useState('');
-
   if (loading) {
     return (
       <Screen edges={[]}>
@@ -76,26 +72,6 @@ export default function PersonScreen() {
       await recordSettlement(db, { personId: person.id, amountMinor: owesYou ? amount : -amount, occurredOn: date, accountId });
       setSettling(false);
       toast({ message: 'Settlement recorded' });
-    } catch (e) {
-      Alert.alert('Could not record', e instanceof Error ? e.message : String(e));
-    }
-  }
-
-  function openUdhar(kind: 'gave' | 'took') {
-    setAmountText('');
-    setUdharNote('');
-    setAccountId(null);
-    setDate(todayIso());
-    setUdhar(kind);
-  }
-
-  async function saveUdhar() {
-    if (!udhar || !amount || amount <= 0) return;
-    try {
-      // Giving money is "you paid them" (−), so they owe you more; taking it is "they paid you" (+).
-      await recordSettlement(db, { personId: person.id, amountMinor: udhar === 'gave' ? -amount : amount, occurredOn: date, accountId, note: udharNote });
-      setUdhar(null);
-      toast({ message: udhar === 'gave' ? 'Udhar given noted' : 'Udhar taken noted' });
     } catch (e) {
       Alert.alert('Could not record', e instanceof Error ? e.message : String(e));
     }
@@ -137,16 +113,12 @@ export default function PersonScreen() {
         <Button title="Split a bill" icon="plus" variant="secondary" onPress={() => router.push({ pathname: '/split-form', params: { personId: person.id } })} style={styles.flex} />
         <Button title="Settle up" icon="circle-check" onPress={openSettle} disabled={person.balanceMinor === 0} style={styles.flex} />
       </View>
-      <View style={styles.actions}>
-        <Button title="I gave udhar" icon="arrow-up-right" variant="secondary" onPress={() => openUdhar('gave')} style={styles.flex} />
-        <Button title="I took udhar" icon="arrow-down-left" variant="secondary" onPress={() => openUdhar('took')} style={styles.flex} />
-      </View>
       {owesYou && <UdhaarReminderButton personName={person.name} amountMinor={person.balanceMinor} currency={currency} />}
 
       <SectionHeader title="History" />
       <Card padded={false} style={styles.list}>
         {activity.length === 0 ? (
-          <EmptyState icon="receipt" title="Nothing yet" message={`Bills you split and udhar you give or take with ${person.name} appear here.`} />
+          <EmptyState icon="receipt" title="Nothing yet" message={`Bills you split and settlements with ${person.name} appear here.`} />
         ) : (
           activity.map((a, i) => (
             <View key={`${a.type}-${a.id}`}>
@@ -176,14 +148,6 @@ export default function PersonScreen() {
       <Text variant="caption" tone="subtle" center>
         + means {person.name} owes you more, − means less (or that you owe them).
       </Text>
-
-      <Sheet visible={udhar !== null} title={udhar === 'gave' ? `You gave ${person.name}` : `You took from ${person.name}`} onClose={() => setUdhar(null)}>
-        <TextField label="Amount" large prefix={currencySymbol(currency)} value={amountText} onChangeText={setAmountText} keyboardType="decimal-pad" />
-        <TextField label="What for? (optional)" value={udharNote} onChangeText={setUdharNote} placeholder="e.g. Cash for tickets" maxLength={80} />
-        <AccountSelect label={udhar === 'gave' ? 'Paid from' : 'Received in'} accounts={accounts} value={accountId} onChange={setAccountId} noneLabel="Cash / not tracked" />
-        <DateField label="Date" value={date} onChange={setDate} maximumDate={todayIso()} />
-        <Button title="Save udhar" onPress={saveUdhar} disabled={!amount || amount <= 0} />
-      </Sheet>
 
       <Sheet visible={settling} title={owesYou ? `${person.name} paid you` : `You paid ${person.name}`} onClose={() => setSettling(false)}>
         <TextField label="Amount" large prefix={currencySymbol(currency)} value={amountText} onChangeText={setAmountText} keyboardType="decimal-pad" />

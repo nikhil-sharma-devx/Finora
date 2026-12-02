@@ -38,7 +38,9 @@ interface TableSpec {
     | 'cooldown_items'
     | 'worth_it_reviews'
     | 'journal_entries'
-    | 'snapshots';
+    | 'snapshots'
+    | 'udhar_entries'
+    | 'udhar_payments';
   columns: readonly string[];
   timestamps: readonly string[];
   /** A column that is unique on the phone (e.g. one answer per transaction). A pulled row with another id but the same value replaces the local twin. */
@@ -215,6 +217,16 @@ const TABLES: readonly TableSpec[] = [
     columns: ['id', 'label', 'taken_on', 'data', 'created_at', 'updated_at', 'deleted_at'],
     timestamps: ['created_at', 'updated_at', 'deleted_at'],
   },
+  {
+    name: 'udhar_entries',
+    columns: ['id', 'person_name', 'direction', 'amount_minor', 'occurred_on', 'account_id', 'tx_id', 'note', 'created_at', 'updated_at', 'deleted_at'],
+    timestamps: ['created_at', 'updated_at', 'deleted_at'],
+  },
+  {
+    name: 'udhar_payments',
+    columns: ['id', 'entry_id', 'amount_minor', 'occurred_on', 'account_id', 'tx_id', 'note', 'created_at', 'updated_at', 'deleted_at'],
+    timestamps: ['created_at', 'updated_at', 'deleted_at'],
+  },
 ];
 
 /** The synced tables, parents first, with the columns that travel to the server. */
@@ -232,6 +244,13 @@ function normalizeTimestamp(value: unknown): string | null {
   return Number.isNaN(ms) ? String(value) : new Date(ms).toISOString();
 }
 
+let localWrites: Promise<unknown> = Promise.resolve();
+function serialLocalWrite<T>(task: () => Promise<T>): Promise<T> {
+  const run = localWrites.then(task, task);
+  localWrites = run.catch(() => undefined);
+  return run;
+}
+
 async function pushTable(db: SQLiteDatabase, supabase: SupabaseClient, userId: string, table: TableSpec) {
   const columnList = table.columns.join(', ');
   for (;;) {
@@ -245,31 +264,31 @@ async function pushTable(db: SQLiteDatabase, supabase: SupabaseClient, userId: s
       .upsert(rows.map((row) => ({ ...row, user_id: userId })), { onConflict: 'user_id,id' });
     if (error) throw new Error(`Upload of ${table.name} failed: ${error.message}`);
 
-    await db.withTransactionAsync(async () => {
-      for (const row of rows) {
-        await db.runAsync(`UPDATE ${table.name} SET dirty = 0 WHERE id = ? AND updated_at = ?`, [
-          row.id,
-          row.updated_at,
-        ]);
-      }
-    });
+    // Uploads run side by side, but one connection can hold only one transaction at a time.
+    await serialLocalWrite(() =>
+      db.withTransactionAsync(async () => {
+        for (const row of rows) {
+          await db.runAsync(`UPDATE ${table.name} SET dirty = 0 WHERE id = ? AND updated_at = ?`, [
+            row.id,
+            row.updated_at,
+          ]);
+        }
+      }),
+    );
     if (rows.length < PUSH_BATCH) return;
   }
 }
 
-/** Returns how many rows were written locally. */
-async function pullTable(db: SQLiteDatabase, supabase: SupabaseClient, table: TableSpec): Promise<number> {
-  const cursorKey = `sync_pulled_at:${table.name}`;
-  const since = (await getSetting(db, cursorKey)) ?? '1970-01-01T00:00:00Z';
-  const columnList = table.columns.join(', ');
-  const placeholders = table.columns.map(() => '?').join(', ');
-  const updates = table.columns
-    .filter((c) => c !== 'id')
-    .map((c) => `${c} = excluded.${c}`)
-    .join(', ');
+interface Pulled {
+  table: TableSpec;
+  since: string;
+  rows: Record<string, unknown>[];
+}
 
-  let cursor = since;
-  let applied = 0;
+/** Downloads what changed on the server since the last pull. Network only, so every table can do this at once. */
+async function fetchPulled(supabase: SupabaseClient, table: TableSpec, since: string): Promise<Pulled> {
+  const columnList = table.columns.join(', ');
+  const rows: Record<string, unknown>[] = [];
   for (let offset = 0; ; offset += PULL_PAGE) {
     // gte + idempotent merge: rows sharing the cursor timestamp are re-read rather than missed.
     const { data, error } = await supabase
@@ -280,16 +299,34 @@ async function pullTable(db: SQLiteDatabase, supabase: SupabaseClient, table: Ta
       .order('id', { ascending: true })
       .range(offset, offset + PULL_PAGE - 1);
     if (error) throw new Error(`Download of ${table.name} failed: ${error.message}`);
-    const remoteRows = (data ?? []) as unknown as Record<string, unknown>[];
+    const page = (data ?? []) as unknown as Record<string, unknown>[];
+    rows.push(...page);
+    if (page.length < PULL_PAGE) break;
+  }
+  return { table, since, rows };
+}
 
+/** Writes downloaded rows into the phone. Returns how many rows actually changed. */
+async function applyPulled(db: SQLiteDatabase, { table, since, rows }: Pulled): Promise<number> {
+  const columnList = table.columns.join(', ');
+  const placeholders = table.columns.map(() => '?').join(', ');
+  const updates = table.columns
+    .filter((c) => c !== 'id')
+    .map((c) => `${c} = excluded.${c}`)
+    .join(', ');
+
+  let applied = 0;
+  if (rows.length > 0) {
     await db.withTransactionAsync(async () => {
-      for (const remote of remoteRows) {
+      for (const remote of rows) {
         const local = await db.getFirstAsync<{ dirty: number; updated_at: string }>(
           `SELECT dirty, updated_at FROM ${table.name} WHERE id = ?`,
           [remote.id as string],
         );
         const remoteUpdated = Date.parse(String(remote.updated_at));
         if (local?.dirty === 1 && Date.parse(local.updated_at) > remoteUpdated) continue; // our newer edit wins
+        // The boundary row of the last pull comes back every time; it is already here, so leave it alone.
+        if (local && local.dirty === 0 && Date.parse(local.updated_at) === remoteUpdated) continue;
 
         // The same business key under another id (written on two phones): keep the newer of the two, never fail the sync.
         if (table.uniqueKey && remote[table.uniqueKey] !== undefined && remote[table.uniqueKey] !== null) {
@@ -316,22 +353,43 @@ async function pullTable(db: SQLiteDatabase, supabase: SupabaseClient, table: Ta
         applied++;
       }
     });
-
-    const last = remoteRows.at(-1);
-    if (last) cursor = String(last.server_updated_at);
-    if (remoteRows.length < PULL_PAGE) break;
   }
 
-  if (cursor !== since) await setSetting(db, cursorKey, cursor);
+  const last = rows.at(-1);
+  if (last && String(last.server_updated_at) !== since) await setSetting(db, `sync_pulled_at:${table.name}`, String(last.server_updated_at));
   return applied;
 }
 
-/** Runs one full push-then-pull cycle. Throws on network or permission errors. */
+/** Runs `task` over `items` with at most `limit` in flight, keeping results in order. */
+async function mapLimited<T, R>(items: readonly T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await task(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+/** How many requests may be in flight at once; enough to hide the round-trip time, few enough to be polite. */
+const PARALLEL_REQUESTS = 6;
+
+/**
+ * Runs one full push-then-pull cycle. Throws on network or permission errors.
+ * The server tables reference nothing but the user, so tables upload and download side by side; only writing into
+ * the phone's database stays one table at a time, in parent-first order.
+ */
 export async function syncNow(db: SQLiteDatabase, supabase: SupabaseClient, userId: string): Promise<{ pulledChanges: boolean }> {
-  for (const table of TABLES) await pushTable(db, supabase, userId, table);
+  await mapLimited(TABLES, PARALLEL_REQUESTS, (table) => pushTable(db, supabase, userId, table));
+
+  const cursors = await Promise.all(TABLES.map(async (table) => (await getSetting(db, `sync_pulled_at:${table.name}`)) ?? '1970-01-01T00:00:00Z'));
+  const downloaded = await mapLimited(TABLES, PARALLEL_REQUESTS, (table) => fetchPulled(supabase, table, cursors[TABLES.indexOf(table)]));
 
   let applied = 0;
-  for (const table of TABLES) applied += await pullTable(db, supabase, table);
+  for (const pulled of downloaded) applied += await applyPulled(db, pulled);
 
   await setSetting(db, 'sync_last_synced_at', new Date().toISOString());
   return { pulledChanges: applied > 0 };
