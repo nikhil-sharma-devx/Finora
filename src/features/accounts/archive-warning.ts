@@ -18,5 +18,5 @@ export function archiveWarning(account: Pick<AccountWithBalance, 'type' | 'balan
         : balance < 0
           ? `This account is overdrawn by ${formatted}`
           : `This account still has ${formatted}`;
-  return `${what}. Archived accounts keep counting in your net worth, so settle or move the money first if the account is closed.\n\n${base}`;
+  return `${what}. Archived accounts keep counting in your totals, so settle or move the money first if the account is closed.\n\n${base}`;
 }

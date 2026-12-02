@@ -31,6 +31,7 @@ describe('templates repository', () => {
 
   it('creates templates in order, marks them dirty and announces the change', async () => {
     const db = await makeMigratedDb();
+    const pendingBefore = await countPendingChanges(db);
     const a = await saveTemplate(db, chai);
     const b = await saveTemplate(db, { ...chai, name: 'Metro', amountMinor: 4000, categoryId: 'cat_transport' });
     expect(a).toMatch(/^tpl-/);
@@ -45,7 +46,7 @@ describe('templates repository', () => {
     expect(row?.dirty).toBe(1);
     expect(row?.created_at).toBeTruthy();
     expect(emitLocalChange).toHaveBeenCalledTimes(2);
-    expect(await countPendingChanges(db)).toBe(2);
+    expect((await countPendingChanges(db)) - pendingBefore).toBe(2);
   });
 
   it('allows an empty amount (ask each time) and validates everything else', async () => {

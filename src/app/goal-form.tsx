@@ -8,10 +8,11 @@ import { deleteGoal, listGoals, saveGoal } from '@/db/planning-repository';
 import { addDays, todayIso } from '@/domain/dates';
 import { currencySymbol, minorToPlain, parseAmountToMinor } from '@/domain/money';
 import { useSettings } from '@/features/settings/settings-context';
+import { KeyboardView } from '@/ui/keyboard-view';
 import { DateField } from '@/ui/date-field';
 import { Icon, type IconName } from '@/ui/icon';
 import { Button, Card, IconBadge, ListRow, Text, TextField } from '@/ui/primitives';
-import { CATEGORY_COLORS, radius, space, useTheme } from '@/ui/theme';
+import { CATEGORY_COLORS, colorLabel, iconLabel, radius, space, useTheme } from '@/ui/theme';
 import { useToast } from '@/ui/toast';
 
 const GOAL_ICONS: IconName[] = ['plane', 'house', 'car', 'smartphone', 'graduation-cap', 'heart', 'gift', 'shield', 'piggy-bank', 'sparkles', 'baby', 'bike'];
@@ -82,7 +83,7 @@ export default function GoalFormScreen() {
   }
 
   return (
-    <View style={[styles.flex, { backgroundColor: t.background }]}>
+    <KeyboardView style={[styles.flex, { backgroundColor: t.background }]}>
       <Stack.Screen options={{ title: id ? 'Edit goal' : 'New goal' }} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.preview}>
@@ -108,7 +109,7 @@ export default function GoalFormScreen() {
               key={name}
               accessibilityRole="radio"
               accessibilityState={{ checked: icon === name }}
-              accessibilityLabel={`Icon ${name}`}
+              accessibilityLabel={iconLabel(name)}
               onPress={() => setIcon(name)}
               style={[styles.iconCell, { backgroundColor: icon === name ? `${color}22` : t.surface, borderColor: icon === name ? color : t.border }]}>
               <Icon name={name} size={22} color={icon === name ? color : t.textMuted} />
@@ -124,7 +125,7 @@ export default function GoalFormScreen() {
               key={c}
               accessibilityRole="radio"
               accessibilityState={{ checked: color === c }}
-              accessibilityLabel={`Colour ${c}`}
+              accessibilityLabel={colorLabel(c)}
               onPress={() => setColor(c)}
               style={[styles.color, { backgroundColor: c, borderColor: color === c ? t.text : 'transparent' }]}>
               {color === c && <Icon name="check" size={16} color="#FFFFFF" strokeWidth={3} />}
@@ -136,7 +137,7 @@ export default function GoalFormScreen() {
         {id && <Button title="Delete" icon="trash-2" variant="danger" onPress={confirmDelete} style={styles.deleteButton} />}
         <Button title={id ? 'Save' : 'Create goal'} onPress={save} disabled={!valid} loading={saving} style={styles.flex} />
       </View>
-    </View>
+    </KeyboardView>
   );
 }
 

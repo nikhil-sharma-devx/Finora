@@ -30,7 +30,9 @@ interface TableSpec {
     | 'people'
     | 'splits'
     | 'split_shares'
-    | 'settlements';
+    | 'settlements'
+    | 'card_emis'
+    | 'card_settings';
   columns: readonly string[];
   timestamps: readonly string[];
 }
@@ -78,8 +80,6 @@ const TABLES: readonly TableSpec[] = [
       'occurred_on',
       'source',
       'dedupe_key',
-      // The receipt photo's file name; the photo itself syncs through cloud storage (see features/receipts).
-      'receipt',
       'created_at',
       'updated_at',
       'deleted_at',
@@ -117,7 +117,7 @@ const TABLES: readonly TableSpec[] = [
   {
     name: 'loans',
     columns: [
-      'id', 'name', 'lender', 'principal_minor', 'annual_rate_bp', 'tenure_months', 'first_emi_date', 'account_id',
+      'id', 'name', 'lender', 'principal_minor', 'annual_rate_bp', 'tenure_months', 'first_emi_date', 'account_id', 'emi_overrides',
       'created_at', 'updated_at', 'deleted_at',
     ],
     timestamps: ['created_at', 'updated_at', 'deleted_at'],
@@ -153,7 +153,26 @@ const TABLES: readonly TableSpec[] = [
     columns: ['id', 'person_id', 'amount_minor', 'occurred_on', 'account_id', 'transfer_tx_id', 'note', 'created_at', 'updated_at', 'deleted_at'],
     timestamps: ['created_at', 'updated_at', 'deleted_at'],
   },
+  {
+    name: 'card_emis',
+    columns: [
+      'id', 'account_id', 'name', 'principal_minor', 'tenure_months', 'annual_rate_bp', 'processing_fee_minor', 'first_bill_date',
+      'start_date', 'purchase_tx_id', 'completed_notified', 'created_at', 'updated_at', 'deleted_at',
+    ],
+    timestamps: ['created_at', 'updated_at', 'deleted_at'],
+  },
+  {
+    name: 'card_settings',
+    columns: [
+      'id', 'comfort_limit_pct', 'reward_points', 'reward_points_as_of', 'earn_rate_x100', 'point_value_x100', 'expiring_points',
+      'points_expire_on', 'created_at', 'updated_at', 'deleted_at',
+    ],
+    timestamps: ['created_at', 'updated_at', 'deleted_at'],
+  },
 ];
+
+/** The synced tables, parents first, with the columns that travel to the server. */
+export const SYNC_TABLES: readonly { name: string; columns: readonly string[] }[] = TABLES;
 
 const PUSH_BATCH = 200;
 const PULL_PAGE = 1000;

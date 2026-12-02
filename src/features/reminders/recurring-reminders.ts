@@ -3,12 +3,13 @@ import { SchedulableTriggerInputTypes } from 'expo-notifications';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { Platform } from 'react-native';
 
-import { listRecurring, upcomingOccurrences } from '@/db/planning-repository';
+import { listRecurring, loanInstalmentAmounts, upcomingOccurrences } from '@/db/planning-repository';
 import { getSetting } from '@/db/repository';
 import { addDays, formatDay, todayIso, type IsoDate } from '@/domain/dates';
 import { formatMinor, type CurrencyCode } from '@/domain/money';
 import { BUDGET_CHANNEL_ID } from '@/features/notifications/notifications';
 import { isPrivacyModeOn } from '@/features/privacy/privacy-settings';
+import { loadQuietHours, outOfQuietHours } from '@/features/notifications/quiet-hours';
 
 const BILL_PREFIX = 'bill-';
 const WEEKLY_ID = 'weekly-summary';
@@ -33,9 +34,10 @@ export async function rescheduleRecurringReminders(db: SQLiteDatabase, currency:
     const today = todayIso();
     const now = new Date();
     const rules = (await listRecurring(db)).filter((r) => r.mode === 'remind');
-    const items = upcomingOccurrences(rules, today, addDays(today, LOOKAHEAD_DAYS)).filter((i) => !i.overdue);
+    const items = upcomingOccurrences(rules, today, addDays(today, LOOKAHEAD_DAYS), await loanInstalmentAmounts(db, today)).filter((i) => !i.overdue);
 
     const hideAmounts = await isPrivacyModeOn(db);
+    const quiet = await loadQuietHours(db);
 
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
     await Promise.all(
@@ -44,10 +46,13 @@ export async function rescheduleRecurringReminders(db: SQLiteDatabase, currency:
         .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)),
     );
 
-    for (const { rule, date } of items) {
-      const amount = formatMinor(rule.amountMinor, currency);
+    for (const { rule, date, amountMinor } of items) {
+      // A daily item gets one reminder on the day, and only for the coming week (phones cap scheduled alarms).
+      const daily = rule.frequency === 'daily';
+      if (daily && date > addDays(today, 7)) continue;
+      const amount = formatMinor(amountMinor, currency);
       const plans = [
-        {
+        !daily && {
           id: `${BILL_PREFIX}${rule.id}-${date}-before`,
           when: at(addDays(date, -1), 19),
           title: `${rule.name} is due tomorrow`,
@@ -60,11 +65,11 @@ export async function rescheduleRecurringReminders(db: SQLiteDatabase, currency:
           body: hideAmounts ? `Mark it paid in Finora once it's done.` : `${amount}. Mark it paid in Finora once it's done.`,
         },
       ];
-      for (const p of plans.filter((p) => p.when > now)) {
+      for (const p of plans.filter((p) => p !== false && p.when > now) as { id: string; when: Date; title: string; body: string }[]) {
         await Notifications.scheduleNotificationAsync({
           identifier: p.id,
           content: { title: p.title, body: p.body },
-          trigger: { type: SchedulableTriggerInputTypes.DATE, date: p.when, ...channel },
+          trigger: { type: SchedulableTriggerInputTypes.DATE, date: outOfQuietHours(p.when, quiet), ...channel },
         });
       }
     }

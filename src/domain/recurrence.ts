@@ -1,15 +1,16 @@
 import { addDays, makeIsoDate, type IsoDate } from './dates';
 
-export type Frequency = 'weekly' | 'monthly' | 'quarterly' | 'yearly';
+export type Frequency = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly';
 
 export const FREQUENCY_LABEL: Record<Frequency, string> = {
+  daily: 'Every day',
   weekly: 'Every week',
   monthly: 'Every month',
   quarterly: 'Every 3 months',
   yearly: 'Every year',
 };
 
-const MONTH_STEP: Record<Exclude<Frequency, 'weekly'>, number> = { monthly: 1, quarterly: 3, yearly: 12 };
+const MONTH_STEP: Record<Exclude<Frequency, 'daily' | 'weekly'>, number> = { monthly: 1, quarterly: 3, yearly: 12 };
 
 function parts(iso: IsoDate): [number, number, number] {
   const [y, m, d] = iso.split('-').map(Number);
@@ -22,6 +23,7 @@ function parts(iso: IsoDate): [number, number, number] {
  * rule on the 31st falls on 28/29 Feb, then the 31st again in March).
  */
 export function occurrence(anchor: IsoDate, frequency: Frequency, n: number): IsoDate {
+  if (frequency === 'daily') return addDays(anchor, n);
   if (frequency === 'weekly') return addDays(anchor, 7 * n);
   const [y, m, d] = parts(anchor);
   const total = m - 1 + MONTH_STEP[frequency] * n;
@@ -61,5 +63,7 @@ export function nextOccurrenceOnOrAfter(anchor: IsoDate, frequency: Frequency, d
 
 /** Approximate monthly cost of a schedule, for forecasts and totals. */
 export function monthlyEquivalentMinor(amountMinor: number, frequency: Frequency): number {
-  return Math.round(frequency === 'weekly' ? (amountMinor * 52) / 12 : amountMinor / MONTH_STEP[frequency]);
+  return Math.round(
+    frequency === 'daily' ? (amountMinor * 365) / 12 : frequency === 'weekly' ? (amountMinor * 52) / 12 : amountMinor / MONTH_STEP[frequency],
+  );
 }

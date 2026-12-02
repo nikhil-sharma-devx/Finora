@@ -80,7 +80,13 @@ export function liquidDirection(
 export function projectRules(
   rules: readonly ProjectableRule[],
   range: { from: IsoDate; to: IsoDate; today: IsoDate },
-  options: { isLiquid: LiquidTest; isEmi?: (rule: ProjectableRule) => boolean; isCard?: (accountId: string | null) => boolean },
+  options: {
+    isLiquid: LiquidTest;
+    isEmi?: (rule: ProjectableRule) => boolean;
+    isCard?: (accountId: string | null) => boolean;
+    /** The amount of one occurrence, when it differs from the rule's (e.g. a loan instalment the user changed). */
+    amountFor?: (rule: ProjectableRule, date: IsoDate) => number;
+  },
 ): CashEvent[] {
   const events: CashEvent[] = [];
   const tomorrow = addDays(range.today, 1);
@@ -102,7 +108,7 @@ export function projectRules(
         id: `rule:${rule.id}:${date}`,
         date: shown,
         direction,
-        amountMinor: rule.amountMinor,
+        amountMinor: options.amountFor ? options.amountFor(rule, date) : rule.amountMinor,
         kind,
         label: rule.name,
         categoryId: rule.categoryId,

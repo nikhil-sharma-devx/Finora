@@ -4,10 +4,10 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { CategoryBadge } from '@/components/finance';
 import { getAllMonthTotals, getCategoryBuckets, getCategoryTotals, getMonthlyCategorySpend, listDataYears } from '@/db/insights-repository';
-import { listTaggedTransactions, netWorthHistory } from '@/db/planning-repository';
+import { listTaggedTransactions, moneyHistory } from '@/db/planning-repository';
 import { getYearByCategory, getYearByMonth, listCategories, type MonthTotals } from '@/db/repository';
 import { BUCKET_TARGET, bucketSplit } from '@/domain/buckets';
-import { currentMonth, monthRange, MONTH_NAMES, shiftMonth, todayIso } from '@/domain/dates';
+import { currentPeriod, periodRange, MONTH_NAMES, shiftMonth, todayIso } from '@/domain/dates';
 import { extractTags, TAX_TAGS } from '@/domain/merchant';
 import { categoryTrends } from '@/domain/trends';
 import { BucketCard } from '@/features/insights/bucket-card';
@@ -40,14 +40,14 @@ export default function ReportsScreen() {
   const rangeKey = range.kind === 'all' ? 'all' : String(range.year);
 
   const { data } = useLiveQuery(async (db) => {
-    const now = currentMonth();
+    const now = currentPeriod();
     const span = range.kind === 'year' ? { start: `${range.year}-01-01`, end: `${range.year}-12-31` } : { start: '0000-01-01', end: '9999-12-31' };
     const [years, months, byCategory, categories, history, tagged, overrides, monthly] = await Promise.all([
       listDataYears(db),
       range.kind === 'year' ? getYearByMonth(db, range.year) : getAllMonthTotals(db),
       range.kind === 'year' ? getYearByCategory(db, range.year) : getCategoryTotals(db),
       listCategories(db, { includeArchived: true }),
-      netWorthHistory(db, now, 12),
+      moneyHistory(db, now, 12),
       listTaggedTransactions(db, span.start, span.end),
       getCategoryBuckets(db),
       getMonthlyCategorySpend(db, shiftMonth(now, -(TREND_MONTHS - 1)), now),
@@ -66,7 +66,7 @@ export default function ReportsScreen() {
     const trends = categoryTrends({
       current: monthly.get(now) ?? [],
       history: Array.from({ length: TREND_HISTORY }, (_, i) => monthly.get(shiftMonth(now, -(i + 1))) ?? []),
-      progress: Number(today.slice(8)) / Number(monthRange(now).end.slice(8)),
+      progress: Number(today.slice(8)) / Number(periodRange(now).end.slice(8)),
     })
       .filter((tr) => tr.currentMinor > 0 || tr.averageMinor > 0)
       .slice(0, TREND_ROWS)
@@ -253,15 +253,15 @@ export default function ReportsScreen() {
     </>
   );
 
-  const netWorthCard = data.history.some((h) => h.netMinor !== 0) && (
+  const netWorthCard = data.history.some((h) => h.amountMinor !== 0) && (
     <>
-      <SectionHeader title="Net worth, last 12 months" />
+      <SectionHeader title="Money you have, last 12 months" />
       <Card>
         <Text variant="title" tabular>
-          {signed(money, data.history.at(-1)!.netMinor)}
+          {signed(money, data.history.at(-1)!.amountMinor)}
         </Text>
         {(() => {
-          const values = data.history.map((h) => h.netMinor);
+          const values = data.history.map((h) => h.amountMinor);
           const min = Math.min(0, ...values);
           const max = Math.max(1, ...values);
           const change = values.at(-1)! - values[0];
@@ -274,7 +274,7 @@ export default function ReportsScreen() {
                 {data.history.map((h) => (
                   <View key={h.month} style={styles.trendColumn}>
                     <View
-                      style={[styles.trendBar, { height: Math.max(((h.netMinor - min) / (max - min)) * 90, 3), backgroundColor: h.netMinor < 0 ? t.expense : t.primary }]}
+                      style={[styles.trendBar, { height: Math.max(((h.amountMinor - min) / (max - min)) * 90, 3), backgroundColor: h.amountMinor < 0 ? t.expense : t.primary }]}
                     />
                     <Text variant="caption" tone="subtle" style={styles.monthLabel}>
                       {MONTH_NAMES[Number(h.month.slice(5)) - 1].slice(0, 1)}

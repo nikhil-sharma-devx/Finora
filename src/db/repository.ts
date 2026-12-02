@@ -2,7 +2,7 @@ import * as Crypto from 'expo-crypto';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { DEFAULT_CATEGORIES } from '@/domain/categories';
-import { monthRange, type IsoDate, type MonthKey } from '@/domain/dates';
+import { periodRange, type IsoDate, type MonthKey } from '@/domain/dates';
 import type { Budget, Category, NewTransaction, Transaction, TransactionInput, TxKind } from '@/domain/types';
 
 import { emitLocalChange } from './changes';
@@ -19,7 +19,6 @@ export interface TransactionRow {
   occurred_on: string;
   source: Transaction['source'];
   dedupe_key: string | null;
-  receipt: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -36,13 +35,12 @@ export function toTransaction(row: TransactionRow): Transaction {
     occurredOn: row.occurred_on,
     source: row.source,
     dedupeKey: row.dedupe_key,
-    receipt: row.receipt ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-export const TX_COLUMNS = `id, kind, amount_minor, category_id, account_id, to_account_id, note, occurred_on, source, dedupe_key, receipt, created_at, updated_at`;
+export const TX_COLUMNS = `id, kind, amount_minor, category_id, account_id, to_account_id, note, occurred_on, source, dedupe_key, created_at, updated_at`;
 
 /**
  * Active categories, in display order. Pass `includeArchived` when building a
@@ -197,7 +195,7 @@ export interface MonthSummary {
 }
 
 export async function getMonthSummary(db: SQLiteDatabase, month: MonthKey): Promise<MonthSummary> {
-  const { start, end } = monthRange(month);
+  const { start, end } = periodRange(month);
   const totals = await db.getAllAsync<{ kind: TxKind; total: number }>(
     `SELECT kind, SUM(amount_minor) AS total FROM transactions
      WHERE deleted_at IS NULL AND occurred_on BETWEEN ? AND ? GROUP BY kind`,
@@ -435,7 +433,12 @@ export async function countPendingChanges(db: SQLiteDatabase): Promise<number> {
           + (SELECT COUNT(*) FROM templates WHERE dirty = 1)
           + (SELECT COUNT(*) FROM people WHERE dirty = 1)
           + (SELECT COUNT(*) FROM splits WHERE dirty = 1)
-          + (SELECT COUNT(*) FROM settlements WHERE dirty = 1) AS n`,
+          + (SELECT COUNT(*) FROM settlements WHERE dirty = 1)
+          + (SELECT COUNT(*) FROM card_emis WHERE dirty = 1)
+          + (SELECT COUNT(*) FROM card_settings WHERE dirty = 1)
+          + (SELECT COUNT(*) FROM split_shares WHERE dirty = 1)
+          + (SELECT COUNT(*) FROM categories WHERE dirty = 1)
+          + (SELECT COUNT(*) FROM category_rules WHERE dirty = 1) AS n`,
   );
   return row?.n ?? 0;
 }
@@ -456,6 +459,9 @@ export async function wipeLocalData(db: SQLiteDatabase): Promise<void> {
       DELETE FROM split_shares;
       DELETE FROM splits;
       DELETE FROM settlements;
+      DELETE FROM card_emis;
+      DELETE FROM card_settings;
+      DELETE FROM captures;
       DELETE FROM people;
       DELETE FROM categories;
       DELETE FROM settings WHERE key LIKE 'sync_%' OR key LIKE 'budget_alert:%';

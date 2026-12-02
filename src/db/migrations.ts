@@ -334,6 +334,109 @@ const MIGRATIONS: readonly ((db: SQLiteDatabase) => Promise<void>)[] = [
       );
     `);
   },
+
+  // v8: credit card EMIs (a purchase, or a running EMI, billed in monthly instalments).
+  async (db) => {
+    await db.execAsync(`
+      CREATE TABLE card_emis (
+        id TEXT PRIMARY KEY NOT NULL,
+        account_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        principal_minor INTEGER NOT NULL CHECK (principal_minor > 0),
+        tenure_months INTEGER NOT NULL CHECK (tenure_months BETWEEN 1 AND 60),
+        annual_rate_bp INTEGER NOT NULL DEFAULT 0 CHECK (annual_rate_bp BETWEEN 0 AND 10000),
+        processing_fee_minor INTEGER NOT NULL DEFAULT 0 CHECK (processing_fee_minor >= 0),
+        first_bill_date TEXT NOT NULL,
+        start_date TEXT NOT NULL,
+        purchase_tx_id TEXT,
+        completed_notified INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        dirty INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE INDEX ix_card_emis_account ON card_emis (account_id);
+
+      -- Loan instalments the user changed: JSON object of instalment number -> amount (minor units).
+      ALTER TABLE loans ADD COLUMN emi_overrides TEXT;
+    `);
+  },
+  // v9: daily recurring items (auto fare, milk, newspaper). SQLite cannot change a CHECK, so the table is rebuilt.
+  async (db) => {
+    await db.execAsync(`
+      CREATE TABLE recurring_rules_v9 (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('expense', 'income', 'transfer')),
+        amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+        category_id TEXT,
+        account_id TEXT,
+        to_account_id TEXT,
+        frequency TEXT NOT NULL CHECK (frequency IN ('daily', 'weekly', 'monthly', 'quarterly', 'yearly')),
+        anchor_date TEXT NOT NULL,
+        end_date TEXT,
+        next_due TEXT,
+        mode TEXT NOT NULL CHECK (mode IN ('auto', 'remind')),
+        note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        dirty INTEGER NOT NULL DEFAULT 1,
+        CHECK (kind = 'transfer' OR category_id IS NOT NULL)
+      );
+      INSERT INTO recurring_rules_v9 (id, name, kind, amount_minor, category_id, account_id, to_account_id, frequency,
+        anchor_date, end_date, next_due, mode, note, created_at, updated_at, deleted_at, dirty)
+      SELECT id, name, kind, amount_minor, category_id, account_id, to_account_id, frequency,
+        anchor_date, end_date, next_due, mode, note, created_at, updated_at, deleted_at, dirty
+      FROM recurring_rules;
+      DROP TABLE recurring_rules;
+      ALTER TABLE recurring_rules_v9 RENAME TO recurring_rules;
+    `);
+  },
+  // v10: per-card preferences (comfort limit, reward points), and payments captured from bank / UPI
+  // notifications waiting for the user to confirm them (phone-only, never synced).
+  async (db) => {
+    await db.execAsync(`
+      CREATE TABLE card_settings (
+        -- The card's account id.
+        id TEXT PRIMARY KEY NOT NULL,
+        -- Share of the limit the user is comfortable using, 1-100; NULL = not set.
+        comfort_limit_pct INTEGER CHECK (comfort_limit_pct BETWEEN 1 AND 100),
+        -- Reward points balance as on reward_points_as_of; points earned since are estimated from spending.
+        reward_points INTEGER CHECK (reward_points >= 0),
+        reward_points_as_of TEXT,
+        -- Points earned per 100 of spending, times 100 (1.33 points -> 133).
+        earn_rate_x100 INTEGER CHECK (earn_rate_x100 BETWEEN 0 AND 100000),
+        -- What one point is worth, in minor units times 100 (25 paise -> 2500).
+        point_value_x100 INTEGER CHECK (point_value_x100 BETWEEN 0 AND 1000000),
+        expiring_points INTEGER CHECK (expiring_points >= 0),
+        points_expire_on TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        dirty INTEGER NOT NULL DEFAULT 1
+      );
+
+      CREATE TABLE captures (
+        id TEXT PRIMARY KEY NOT NULL,
+        -- Android package of the app that posted the notification (e.g. com.google.android.apps.nbu.paisa.user).
+        source TEXT NOT NULL,
+        text TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('expense', 'income')),
+        amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+        payee TEXT,
+        upi_id TEXT,
+        -- Last digits of the account or card the message names, to pick the Finora account.
+        account_hint TEXT,
+        posted_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'added', 'ignored')),
+        transaction_id TEXT,
+        -- Same payment reported twice (bank SMS app + UPI app): same amount and direction within minutes.
+        fingerprint TEXT NOT NULL
+      );
+      CREATE INDEX ix_captures_status ON captures (status, posted_at);
+    `);
+  },
 ];
 
 export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {

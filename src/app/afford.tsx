@@ -2,28 +2,23 @@ import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { AccountSelect, CategoryPicker } from '@/components/finance';
-import { availableCreditMinor, isCreditCard } from '@/domain/accounts';
-import { assessAffordability, type BudgetImpact, type Reason } from '@/domain/affordability';
-import { formatDay, formatMonth, monthOf, todayIso } from '@/domain/dates';
+import { CategoryPicker } from '@/components/finance';
+import { assessAffordability, type AffordabilityInput, type BudgetImpact } from '@/domain/affordability';
+import { formatDay, formatPeriod, periodOf, todayIso } from '@/domain/dates';
 import { currencySymbol, parseAmountToMinor } from '@/domain/money';
-import { describeReason, VERDICT_TEXT } from '@/features/insights/afford-text';
+import { DEFAULT_EMI_RATE_BP, payOptions, recommendedOption } from '@/domain/pay-options';
+import { describeReason } from '@/features/insights/afford-text';
 import { signed } from '@/features/insights/format';
 import { Columns, ScreenTitle } from '@/features/insights/ui';
+import { PayOptionDetail, PayOptionsStrip } from '@/features/insights/pay-options-view';
 import { useAffordData } from '@/features/insights/use-afford-data';
 import { useFormatMoney } from '@/features/privacy/privacy';
 import { withPro } from '@/features/pro/pro-lock';
 import { useSettings } from '@/features/settings/settings-context';
 import { DateField } from '@/ui/date-field';
-import { Icon, type IconName } from '@/ui/icon';
 import { Card, Divider, IconBadge, ListRow, ProgressBar, Screen, SectionHeader, Skeleton, Text, TextField } from '@/ui/primitives';
-import { radius, space, useTheme, type Palette } from '@/ui/theme';
+import { radius, space, useTheme } from '@/ui/theme';
 
-const SEVERITY_ICON: Record<Reason['severity'], IconName> = { bad: 'circle-alert', warn: 'circle-alert', info: 'info', good: 'circle-check' };
-
-function severityColor(t: Palette, severity: Reason['severity']): string {
-  return severity === 'bad' ? t.expense : severity === 'warn' ? t.warning : severity === 'info' ? t.textMuted : t.income;
-}
 
 function AffordScreen() {
   const t = useTheme();
@@ -33,21 +28,19 @@ function AffordScreen() {
 
   const [amountText, setAmountText] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
-  const [accountId, setAccountId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [emi, setEmi] = useState({ tenureMonths: 6, annualRateBp: DEFAULT_EMI_RATE_BP, rateText: '', feeText: '' });
   const [date, setDate] = useState(todayIso);
   const { data, error } = useAffordData(date);
 
   const amountMinor = parseAmountToMinor(amountText);
   const valid = amountMinor !== null && amountMinor > 0;
-  const account = data?.accounts.find((a) => a.id === accountId) ?? null;
   const category = data?.categories.find((c) => c.id === categoryId) ?? null;
 
-  const result = useMemo(() => {
-    if (!data || !valid) return null;
+  const base = useMemo((): Omit<AffordabilityInput, 'amountMinor' | 'date'> | null => {
+    if (!data) return null;
     const byCategory = data.month.byCategory;
-    return assessAffordability({
-      amountMinor: amountMinor!,
-      date,
+    return {
       today: data.today,
       categoryId,
       monthSpentMinor: data.month.expenseMinor,
@@ -59,13 +52,36 @@ function AffordScreen() {
       monthIncomeMinor: data.month.incomeMinor,
       goals: data.goals,
       typicalMonthlySpendMinor: data.typicalMonthlySpendMinor,
-      account: account
-        ? isCreditCard(account)
-          ? { type: 'credit_card', balanceMinor: account.balanceMinor, availableCreditMinor: availableCreditMinor(account) }
-          : { type: 'liquid', balanceMinor: account.balanceMinor, availableCreditMinor: null }
-        : null,
+    };
+  }, [data, categoryId]);
+
+  const result = useMemo(() => (base && valid && amountMinor ? assessAffordability({ ...base, amountMinor, date }) : null), [base, valid, amountMinor, date]);
+
+  const rateBp = emi.rateText.trim() === '' ? emi.annualRateBp : Math.round(Number(emi.rateText) * 100);
+  const feeMinor = emi.feeText.trim() === '' ? 0 : (parseAmountToMinor(emi.feeText) ?? 0);
+  const options = useMemo(() => {
+    if (!base || !result || !data || !amountMinor) return [];
+    return payOptions({
+      amountMinor,
+      today: data.today,
+      cashToday: result,
+      // Paying a card bill later: that amount leaves your bank on the due date.
+      cashOn: (payDate, payMinor) => assessAffordability({ ...base, amountMinor: payMinor, date: payDate }),
+      cards: data.cards,
+      monthly: data.monthly,
+      emi: {
+        tenureMonths: emi.tenureMonths,
+        annualRateBp: Number.isFinite(rateBp) && rateBp >= 0 && rateBp <= 10000 ? rateBp : DEFAULT_EMI_RATE_BP,
+        processingFeeMinor: feeMinor,
+      },
+      money,
+      day: formatDay,
     });
-  }, [data, valid, amountMinor, date, categoryId, account]);
+    // money is recreated each render; the amounts are what matter here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base, result, data, amountMinor, emi.tenureMonths, rateBp, feeMinor]);
+  const recommended = recommendedOption(options);
+  const selected = options.find((o) => o.id === selectedId) ?? recommended ?? options[0] ?? null;
 
   const form = (
     <Card>
@@ -83,9 +99,6 @@ function AffordScreen() {
       {data && (
         <>
           <CategoryPicker label="Category (optional)" categories={data.categories} value={categoryId} onChange={setCategoryId} />
-          {data.accounts.length > 0 && (
-            <AccountSelect label="Pay from (optional)" accounts={data.accounts} value={accountId} onChange={setAccountId} noneLabel="Not decided" />
-          )}
         </>
       )}
       <DateField label="When" value={date} onChange={setDate} quickPicks={false} />
@@ -103,44 +116,38 @@ function AffordScreen() {
     );
   }
 
-  const verdictColor = result ? (result.verdict === 'comfortable' ? t.income : result.verdict === 'tight' ? t.warning : t.expense) : t.primary;
-  const verdict = result ? VERDICT_TEXT[result.verdict] : null;
-  const monthLabel = formatMonth(monthOf(date));
+  const monthLabel = formatPeriod(periodOf(date));
 
   const analysis = !data ? (
     <Skeleton height={260} radius={radius.lg} />
-  ) : !result || !verdict ? (
+  ) : !result || !selected ? (
     <Card>
       <View style={styles.intro}>
         <IconBadge icon="hand-coins" color={t.primary} size={48} />
         <Text variant="headline">Check a purchase before you make it</Text>
         <Text tone="muted">
-          Enter an amount and Finora checks it against your budgets, the bills, EMIs and card dues before your next income, your goals and
-          your expected month-end balance.
+          Enter an amount and Finora compares paying from your money, on each credit card, or on EMI: your budgets, bills before your
+          next income, card limits against your comfort limit, and what an EMI does to your monthly fixed costs.
         </Text>
       </View>
     </Card>
   ) : (
     <>
-      <View style={[styles.verdict, { backgroundColor: `${verdictColor}1F`, borderColor: verdictColor }]} accessibilityRole="summary">
-        <View style={styles.verdictTitle}>
-          <Icon name={verdict.icon} size={26} color={verdictColor} />
-          <Text variant="title" color={verdictColor}>
-            {verdict.title}
-          </Text>
-        </View>
-        <Text>{verdict.summary}</Text>
-        <View style={styles.reasons}>
-          {result.reasons.map((r) => (
-            <View key={r.code} style={styles.reason}>
-              <Icon name={SEVERITY_ICON[r.severity]} size={16} color={severityColor(t, r.severity)} />
-              <Text variant="caption" style={styles.flex}>
-                {describeReason(r, money, category?.name ?? null)}
-              </Text>
-            </View>
-          ))}
-        </View>
-      </View>
+      <SectionHeader title={recommended ? `Best way to pay: ${recommended.title}` : 'Ways to pay'} />
+      <PayOptionsStrip options={options} selectedId={selected.id} recommendedId={recommended?.id ?? null} onSelect={setSelectedId} money={money} />
+      <PayOptionDetail
+        option={selected}
+        extraReasons={
+          selected.kind === 'money'
+            ? result.reasons.filter((r) => !r.code.startsWith('cash_')).map((r) => ({ severity: r.severity, text: describeReason(r, money, category?.name ?? null) }))
+            : undefined
+        }
+        money={money}
+        amountMinor={amountMinor ?? 0}
+        categoryId={categoryId}
+        emi={emi}
+        onEmiChange={(next) => setEmi((e) => ({ ...e, ...next }))}
+      />
 
       {(result.overallBudget || result.categoryBudget) && (
         <>

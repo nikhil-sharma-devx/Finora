@@ -1,12 +1,12 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccountSelect, CategoryPicker } from '@/components/finance';
 import { listAccounts } from '@/db/accounts-repository';
-import { deleteRecurring, getRecurring, saveRecurring, type RecurringMode } from '@/db/planning-repository';
+import { deleteRecurring, getRecurring, processDueRecurring, saveRecurring, type RecurringMode } from '@/db/planning-repository';
 import { listCategories } from '@/db/repository';
 import { OTHER_EXPENSE_ID, OTHER_INCOME_ID } from '@/domain/categories';
 import { todayIso } from '@/domain/dates';
@@ -15,12 +15,13 @@ import { FREQUENCY_LABEL, type Frequency } from '@/domain/recurrence';
 import type { Account, Category, TxKind } from '@/domain/types';
 import { ensureNotificationPermission } from '@/features/notifications/notifications';
 import { useSettings } from '@/features/settings/settings-context';
+import { KeyboardView } from '@/ui/keyboard-view';
 import { DateField } from '@/ui/date-field';
 import { Button, Card, Chip, ListRow, Segmented, Text, TextField } from '@/ui/primitives';
 import { space, useTheme } from '@/ui/theme';
 import { useToast } from '@/ui/toast';
 
-const FREQUENCIES: Frequency[] = ['weekly', 'monthly', 'quarterly', 'yearly'];
+const FREQUENCIES: Frequency[] = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'];
 
 const SUGGESTIONS: { name: string; kind: TxKind; categoryId: string; mode: RecurringMode }[] = [
   { name: 'Rent', kind: 'expense', categoryId: 'cat_rent', mode: 'remind' },
@@ -113,6 +114,8 @@ export default function RecurringFormScreen() {
         // Never back-fill the past: the schedule starts from today or its start date, whichever is later.
         anchorDate > todayIso() ? anchorDate : todayIso(),
       );
+      // An automatic item due today is recorded now, not at the next app launch.
+      if (mode === 'auto') await processDueRecurring(db, todayIso());
       if (mode === 'remind') await ensureNotificationPermission();
       toast({ message: id ? 'Saved' : `${name.trim()} added` });
       router.back();
@@ -139,7 +142,7 @@ export default function RecurringFormScreen() {
   }
 
   return (
-    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: t.background }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardView style={[styles.flex, { backgroundColor: t.background }]}>
       <Stack.Screen options={{ title: id ? 'Edit recurring item' : 'New recurring item' }} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {isLoanEmi && (
@@ -230,7 +233,7 @@ export default function RecurringFormScreen() {
         {id && <Button title="Delete" icon="trash-2" variant="danger" onPress={confirmDelete} style={styles.deleteButton} />}
         <Button title={id ? 'Save' : 'Add'} onPress={save} disabled={!valid} loading={saving} style={styles.flex} />
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardView>
   );
 }
 

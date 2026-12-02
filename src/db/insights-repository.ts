@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { isBucket, type Bucket } from '@/domain/buckets';
-import type { IsoDate, MonthKey } from '@/domain/dates';
+import { periodKeySql, periodRange, type IsoDate, type MonthKey } from '@/domain/dates';
 import type { TxKind } from '@/domain/types';
 
 import { emitLocalChange } from './changes';
@@ -45,7 +45,7 @@ export async function listDataYears(db: SQLiteDatabase): Promise<number[]> {
 /** Income and spending for every month from the first to the last month with data (gaps filled with zeros). */
 export async function getAllMonthTotals(db: SQLiteDatabase): Promise<MonthTotals[]> {
   const rows = await db.getAllAsync<{ month: string; kind: TxKind; total: number }>(
-    `SELECT substr(occurred_on, 1, 7) AS month, kind, SUM(amount_minor) AS total FROM transactions
+    `SELECT ${periodKeySql('occurred_on')} AS month, kind, SUM(amount_minor) AS total FROM transactions
      WHERE deleted_at IS NULL AND kind IN ('income', 'expense') GROUP BY month, kind ORDER BY month`,
   );
   if (rows.length === 0) return [];
@@ -101,10 +101,10 @@ export async function getMonthlyCategorySpend(
   to: MonthKey,
 ): Promise<Map<MonthKey, { categoryId: string; totalMinor: number }[]>> {
   const rows = await db.getAllAsync<{ month: string; categoryId: string; totalMinor: number }>(
-    `SELECT substr(occurred_on, 1, 7) AS month, category_id AS categoryId, SUM(amount_minor) AS totalMinor FROM transactions
+    `SELECT ${periodKeySql('occurred_on')} AS month, category_id AS categoryId, SUM(amount_minor) AS totalMinor FROM transactions
      WHERE deleted_at IS NULL AND kind = 'expense' AND occurred_on BETWEEN ? AND ?
      GROUP BY month, category_id`,
-    [`${from}-01`, `${to}-31`],
+    [periodRange(from).start, periodRange(to).end],
   );
   const map = new Map<MonthKey, { categoryId: string; totalMinor: number }[]>();
   for (const r of rows) {

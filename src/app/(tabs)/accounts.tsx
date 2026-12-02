@@ -4,14 +4,20 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AccountBadge, BillStatusPill } from '@/components/finance';
 import { getLatestCardBill, isArchived, listAccounts, type CardBill } from '@/db/accounts-repository';
+import { listCardSettings } from '@/db/card-settings-repository';
+import { listEmis } from '@/db/emi-repository';
 import { listLoans } from '@/db/planning-repository';
-import { ACCOUNT_TYPES, accountLabel, availableCreditMinor, netWorth, outstandingMinor } from '@/domain/accounts';
+import { ACCOUNT_TYPES, accountLabel, netWorth, outstandingMinor } from '@/domain/accounts';
 import { formatDay, todayIso } from '@/domain/dates';
+import { bestCardToday, comfortPct } from '@/domain/card-rewards';
+import { runningEmiBalanceMinor } from '@/domain/emi';
+import { BestCardToday } from '@/features/accounts/best-card';
 import type { AccountWithBalance } from '@/domain/types';
 import { useFormatMoney, usePrivacy } from '@/features/privacy/privacy';
 import { useSettings } from '@/features/settings/settings-context';
 import { useLiveQuery } from '@/lib/use-live-query';
 import { Icon } from '@/ui/icon';
+import { HeaderActions } from '@/features/privacy/privacy-toggle';
 import { Button, Card, EmptyState, IconBadge, IconButton, ProgressBar, Screen, ScreenHeader, SectionHeader, Skeleton, Text } from '@/ui/primitives';
 import { radius, space, useTheme } from '@/ui/theme';
 
@@ -33,7 +39,29 @@ export default function AccountsScreen() {
       accounts.filter((a) => a.type === 'credit_card').map((card) => getLatestCardBill(db, card, today)),
     );
     const loans = await listLoans(db, today);
-    return { all, accounts, archived, loans, bills: new Map(bills.filter((b): b is CardBill => b !== null).map((b) => [b.accountId, b])) };
+    // Unbilled principal of EMIs that were already running when added: owed on the card, not in its balance.
+    const emis = await listEmis(db);
+    const emiOwed = new Map<string, number>();
+    for (const card of all) {
+      if (card.type !== 'credit_card' || !card.statementDay) continue;
+      const cardEmis = emis.filter((e) => e.accountId === card.id);
+      emiOwed.set(card.id, runningEmiBalanceMinor(cardEmis, card.statementDay, today));
+    }
+    const cardSettings = await listCardSettings(db);
+    const cardChoices = bestCardToday(
+      accounts
+        .filter((a) => a.type === 'credit_card')
+        .map((a) => ({
+          id: a.id,
+          statementDay: a.statementDay,
+          dueDay: a.dueDay,
+          owedMinor: outstandingMinor(a) + (emiOwed.get(a.id) ?? 0),
+          creditLimitMinor: a.creditLimitMinor,
+          comfortPct: comfortPct(cardSettings.get(a.id)),
+        })),
+      today,
+    );
+    return { all, emiOwed, cardChoices, accounts, archived, loans, bills: new Map(bills.filter((b): b is CardBill => b !== null).map((b) => [b.accountId, b])) };
   }, []);
 
   const loanDebt = (data?.loans ?? []).reduce((s, l) => s + l.status.outstandingPrincipalMinor, 0);
@@ -42,7 +70,7 @@ export default function AccountsScreen() {
   function renderAccount(account: AccountWithBalance) {
     const isCard = account.type === 'credit_card';
     const bill = data?.bills.get(account.id);
-    const owed = outstandingMinor(account);
+    const owed = outstandingMinor(account) + (data?.emiOwed.get(account.id) ?? 0);
     const utilisation = isCard && account.creditLimitMinor ? owed / account.creditLimitMinor : null;
     const subtitle = [account.institution, account.last4 ? `•• ${account.last4}` : null].filter(Boolean).join('  ');
 
@@ -76,7 +104,7 @@ export default function AccountsScreen() {
           <View style={styles.utilisation}>
             <ProgressBar value={utilisation} color={utilisation > 0.3 ? t.warning : t.primary} />
             <Text variant="caption" tone="muted" tabular>
-              {formatMoney(Math.max(availableCreditMinor(account) ?? 0, 0), currency)} available of {formatMoney(account.creditLimitMinor!, currency)} ·{' '}
+              {formatMoney(Math.max(account.creditLimitMinor! - owed, 0), currency)} available of {formatMoney(account.creditLimitMinor!, currency)} ·{' '}
               {Math.round(utilisation * 100)}% used
             </Text>
           </View>
@@ -98,7 +126,14 @@ export default function AccountsScreen() {
 
   return (
     <Screen tabBar>
-      <ScreenHeader title="Accounts" right={<IconButton icon="plus" label="Add account" variant="primary" onPress={() => router.push('/account-form')} />} />
+      <ScreenHeader
+        title="Accounts"
+        right={
+          <HeaderActions>
+            <IconButton icon="plus" label="Add account" variant="primary" onPress={() => router.push('/account-form')} />
+          </HeaderActions>
+        }
+      />
 
       {!data ? (
         <View style={styles.skeletons}>
@@ -120,21 +155,16 @@ export default function AccountsScreen() {
         <>
           <View style={[styles.hero, { backgroundColor: t.hero }]}>
             <Text variant="caption" color={t.heroMuted}>
-              Net worth
+              Money you have
             </Text>
             <Text variant="display" color={t.heroText} tabular numberOfLines={1} adjustsFontSizeToFit>
-              {worth.netMinor < 0 && !hidden ? '−' : ''}
-              {formatMoney(Math.abs(worth.netMinor), currency)}
+              {worth.assetsMinor < 0 && !hidden ? '−' : ''}
+              {formatMoney(Math.abs(worth.assetsMinor), currency)}
+            </Text>
+            <Text variant="caption" color={t.heroMuted}>
+              In cash, bank accounts and wallets. Card and loan dues are shown below, not subtracted.
             </Text>
             <View style={styles.heroStats}>
-              <View style={styles.flex}>
-                <Text variant="caption" color={t.heroMuted}>
-                  You have
-                </Text>
-                <Text variant="bodyStrong" color={t.heroText} tabular>
-                  {formatMoney(worth.assetsMinor, currency)}
-                </Text>
-              </View>
               <View style={styles.flex}>
                 <Text variant="caption" color={t.heroMuted}>
                   You owe{worth.loanDebtMinor > 0 ? ' (cards + loans)' : ' on cards'}
@@ -152,6 +182,7 @@ export default function AccountsScreen() {
             return (
               <View key={type} style={styles.section}>
                 <SectionHeader title={SECTION_TITLES[type]} />
+                {type === 'credit_card' && <BestCardToday choices={data.cardChoices} accounts={new Map(data.accounts.map((a) => [a.id, a]))} />}
                 {ofType.map(renderAccount)}
               </View>
             );
@@ -217,7 +248,7 @@ export default function AccountsScreen() {
               {showArchived && (
                 <>
                   <Text variant="caption" tone="subtle">
-                    Hidden from pickers and reminders. Their balances still count in your net worth.
+                    Hidden from pickers and reminders. Their balances still count in your totals.
                   </Text>
                   <View style={styles.archivedList}>{data.archived.map(renderAccount)}</View>
                 </>

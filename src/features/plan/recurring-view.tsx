@@ -2,9 +2,12 @@ import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
 import { CategoryBadge, TRANSFER_BADGE_COLOR } from '@/components/finance';
+import { listAccounts } from '@/db/accounts-repository';
+import { listEmis } from '@/db/emi-repository';
 import { listRecurring } from '@/db/planning-repository';
 import { listCategories } from '@/db/repository';
 import { formatDay, todayIso } from '@/domain/dates';
+import { emiProgress, type CardEmi, type EmiProgress } from '@/domain/emi';
 import { FREQUENCY_LABEL, monthlyEquivalentMinor } from '@/domain/recurrence';
 import { useFormatMoney } from '@/features/privacy/privacy';
 import { useSettings } from '@/features/settings/settings-context';
@@ -16,12 +19,26 @@ export function RecurringView() {
   const formatMinor = useFormatMoney();
   const { currency } = useSettings();
   const { data } = useLiveQuery(async (db) => {
-    const [rules, categories] = await Promise.all([listRecurring(db), listCategories(db, { includeArchived: true })]);
-    return { rules, categories: new Map(categories.map((c) => [c.id, c])) };
+    const today = todayIso();
+    const [rules, categories, emis, accounts] = await Promise.all([
+      listRecurring(db),
+      listCategories(db, { includeArchived: true }),
+      listEmis(db),
+      listAccounts(db, today),
+    ]);
+    const cards = new Map(accounts.map((a) => [a.id, a]));
+    // Each card EMI with its progress (cards without a bill date cannot schedule instalments).
+    const cardEmis: { emi: CardEmi; p: EmiProgress; card: string }[] = [];
+    for (const emi of emis) {
+      const card = cards.get(emi.accountId);
+      if (!card?.statementDay) continue;
+      cardEmis.push({ emi, p: emiProgress(emi, card.statementDay, today), card: card.name });
+    }
+    return { rules, categories: new Map(categories.map((c) => [c.id, c])), cardEmis };
   }, []);
 
   if (!data) return <Skeleton height={200} radius={radius.lg} />;
-  if (data.rules.length === 0) {
+  if (data.rules.length === 0 && data.cardEmis.length === 0) {
     return (
       <Card>
         <EmptyState
@@ -40,6 +57,33 @@ export function RecurringView() {
   const monthlyOut = active.filter((r) => r.kind === 'expense').reduce((s, r) => s + monthlyEquivalentMinor(r.amountMinor, r.frequency), 0);
   const monthlyIn = active.filter((r) => r.kind === 'income').reduce((s, r) => s + monthlyEquivalentMinor(r.amountMinor, r.frequency), 0);
   const today = todayIso();
+  const activeEmis = data.cardEmis.filter((x) => !x.p.completed);
+  const doneEmis = data.cardEmis.filter((x) => x.p.completed);
+  const monthlyEmis = activeEmis.reduce((s, x) => s + x.p.monthlyMinor, 0);
+
+  const renderEmi = ({ emi, p, card }: (typeof data.cardEmis)[number], i: number) => (
+    <View key={emi.id}>
+      {i > 0 && <Divider inset={52} />}
+      <ListRow
+        left={<IconBadge icon="credit-card" color={TRANSFER_BADGE_COLOR} />}
+        title={emi.name}
+        subtitle={
+          p.completed
+            ? `${card} · ${emi.tenureMonths} instalments · finished ${formatDay(p.lastBillDate)}`
+            : `${card} · ${p.billedCount} of ${emi.tenureMonths} billed${p.nextBillDate ? ` · next ${formatDay(p.nextBillDate)}` : ''}`
+        }
+        right={
+          <View style={styles.right}>
+            <Text variant="bodyStrong" tabular>
+              {formatMinor(p.monthlyMinor, currency)}
+            </Text>
+            <Pill label={p.completed ? 'Completed' : 'EMI'} tone={p.completed ? 'success' : 'neutral'} />
+          </View>
+        }
+        onPress={() => router.push({ pathname: '/emi-form', params: { id: emi.id } })}
+      />
+    </View>
+  );
 
   const renderRule = (rule: (typeof data.rules)[number], i: number) => {
     const category = rule.categoryId ? data.categories.get(rule.categoryId) : undefined;
@@ -74,8 +118,13 @@ export function RecurringView() {
               Fixed costs a month
             </Text>
             <Text variant="title" tabular>
-              {formatMinor(monthlyOut, currency)}
+              {formatMinor(monthlyOut + monthlyEmis, currency)}
             </Text>
+            {monthlyEmis > 0 && (
+              <Text variant="caption" tone="subtle" tabular>
+                incl. {formatMinor(monthlyEmis, currency)} in card EMIs
+              </Text>
+            )}
           </View>
           {monthlyIn > 0 && (
             <View style={styles.flex}>
@@ -89,10 +138,22 @@ export function RecurringView() {
           )}
         </View>
       </Card>
-      <SectionHeader title="Active" />
-      <Card padded={false} style={styles.list}>
-        {active.map(renderRule)}
-      </Card>
+      {active.length > 0 && (
+        <>
+          <SectionHeader title="Active" />
+          <Card padded={false} style={styles.list}>
+            {active.map(renderRule)}
+          </Card>
+        </>
+      )}
+      {activeEmis.length > 0 && (
+        <>
+          <SectionHeader title="Card EMIs" />
+          <Card padded={false} style={styles.list}>
+            {activeEmis.map(renderEmi)}
+          </Card>
+        </>
+      )}
       {ended.length > 0 && (
         <>
           <SectionHeader title="Ended" />
@@ -101,9 +162,18 @@ export function RecurringView() {
           </Card>
         </>
       )}
+      {doneEmis.length > 0 && (
+        <>
+          <SectionHeader title="Completed EMIs" />
+          <Card padded={false} style={styles.list}>
+            {doneEmis.map(renderEmi)}
+          </Card>
+        </>
+      )}
       <Button title="Add recurring item" icon="plus" variant="secondary" onPress={() => router.push('/recurring-form')} />
       <Text variant="caption" tone="subtle" center>
         &quot;Auto&quot; items are added on their date. &quot;Reminder&quot; items wait for you to tap Paid, so you can enter the actual amount.
+        Card EMIs are billed on your card each month; add them from the card&apos;s page.
       </Text>
     </>
   );

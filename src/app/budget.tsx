@@ -12,6 +12,7 @@ import type { Budget, Category } from '@/domain/types';
 import { checkBudgetAlerts } from '@/features/budgets/budget-alerts';
 import { ensureNotificationPermission } from '@/features/notifications/notifications';
 import { useSettings } from '@/features/settings/settings-context';
+import { KeyboardView } from '@/ui/keyboard-view';
 import { Button, Segmented, Text, TextField } from '@/ui/primitives';
 import { space, useTheme } from '@/ui/theme';
 import { useToast } from '@/ui/toast';
@@ -81,7 +82,7 @@ export default function BudgetEditorScreen() {
   }
 
   return (
-    <View style={[styles.flex, { backgroundColor: t.background }]}>
+    <KeyboardView style={[styles.flex, { backgroundColor: t.background }]}>
       <Stack.Screen options={{ title: editing ? 'Edit budget' : 'New budget' }} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {!editing && (
@@ -120,7 +121,7 @@ export default function BudgetEditorScreen() {
         {editing && <Button title="Remove" icon="trash-2" variant="danger" onPress={confirmDelete} style={styles.deleteButton} />}
         <Button title="Save budget" onPress={save} disabled={!valid} loading={saving} style={styles.flex} />
       </View>
-    </View>
+    </KeyboardView>
   );
 }
 

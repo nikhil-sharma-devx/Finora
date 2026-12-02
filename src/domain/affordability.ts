@@ -1,6 +1,6 @@
 import type { CashEvent } from './cash-flow';
 import { daysBetween } from './credit-card';
-import { addDays, monthOf, monthRange, type IsoDate } from './dates';
+import { addDays, periodOf, periodRange, type IsoDate } from './dates';
 
 /**
  * "Can I afford it?" Checks a planned purchase against budgets, the cash that
@@ -109,8 +109,8 @@ const DEFAULT_HORIZON_DAYS = 35;
 
 export function assessAffordability(input: AffordabilityInput): AffordabilityResult {
   const date = input.date < input.today ? input.today : input.date;
-  const month = monthOf(date);
-  const monthEnd = monthRange(month).end;
+  const month = periodOf(date);
+  const monthEnd = periodRange(month).end;
   const amount = Math.max(input.amountMinor, 0);
   const reasons: Reason[] = [];
 
@@ -121,11 +121,11 @@ export function assessAffordability(input: AffordabilityInput): AffordabilityRes
     budget !== null && budget > 0 ? { budgetMinor: budget, spentBeforeMinor: spent, spentAfterMinor: spent + amount, ratioAfter: (spent + amount) / budget } : null;
   // Expected recurring spending still to come this month counts against the budget too.
   const committedThisMonth = upcoming
-    .filter((e) => e.direction === 'out' && e.kind !== 'card_due' && monthOf(e.date) === month)
+    .filter((e) => e.direction === 'out' && e.kind !== 'card_due' && periodOf(e.date) === month)
     .reduce((s, e) => s + e.amountMinor, 0);
   const overallBudget = impact(input.overallBudgetMinor, input.monthSpentMinor + committedThisMonth);
   const categoryCommitted = upcoming
-    .filter((e) => e.direction === 'out' && e.categoryId !== null && e.categoryId === input.categoryId && monthOf(e.date) === month)
+    .filter((e) => e.direction === 'out' && e.categoryId !== null && e.categoryId === input.categoryId && periodOf(e.date) === month)
     .reduce((s, e) => s + e.amountMinor, 0);
   const categoryBudget = input.categoryId ? impact(input.categoryBudgetMinor, input.categorySpentMinor + categoryCommitted) : null;
 
@@ -195,7 +195,7 @@ export function assessAffordability(input: AffordabilityInput): AffordabilityRes
 
   // ---- goals: does the month still leave enough to keep goals on pace?
   const goalsMonthlyMinor = input.goals.reduce((s, g) => s + goalMonthlyNeedMinor(g, input.today), 0);
-  const restOfMonth = upcoming.filter((e) => monthOf(e.date) === month);
+  const restOfMonth = upcoming.filter((e) => periodOf(e.date) === month);
   const monthIncome = input.monthIncomeMinor + restOfMonth.filter((e) => e.direction === 'in').reduce((s, e) => s + e.amountMinor, 0);
   const monthSpend =
     input.monthSpentMinor + restOfMonth.filter((e) => e.direction === 'out' && e.kind !== 'card_due').reduce((s, e) => s + e.amountMinor, 0) + amount;

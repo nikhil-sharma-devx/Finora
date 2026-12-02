@@ -1,7 +1,7 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccountSelect, CategoryPicker } from '@/components/finance';
@@ -15,6 +15,7 @@ import { equalShares, validateSplit } from '@/domain/splits';
 import type { Account, Category } from '@/domain/types';
 import { useFormatMoney } from '@/features/privacy/privacy';
 import { useSettings } from '@/features/settings/settings-context';
+import { KeyboardView } from '@/ui/keyboard-view';
 import { DateField } from '@/ui/date-field';
 import { Button, Chip, Segmented, Text, TextField } from '@/ui/primitives';
 import { space, useTheme } from '@/ui/theme';
@@ -147,7 +148,7 @@ export default function SplitFormScreen() {
   const payers = accounts;
 
   return (
-    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: t.background }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardView style={[styles.flex, { backgroundColor: t.background }]}>
       <Stack.Screen options={{ title: id ? 'Edit split' : 'Split a bill' }} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <TextField label="What was it for?" value={title} onChangeText={setTitle} placeholder="e.g. Dinner at Toit" maxLength={120} autoFocus={!id} />
@@ -237,7 +238,7 @@ export default function SplitFormScreen() {
         {id && <Button title="Delete" icon="trash-2" variant="danger" onPress={confirmDelete} style={styles.side} />}
         <Button title={id ? 'Save' : 'Save split'} onPress={save} disabled={problem !== null} loading={saving} style={styles.flex} />
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardView>
   );
 }
 

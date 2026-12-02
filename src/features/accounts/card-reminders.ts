@@ -11,6 +11,7 @@ import { formatMinor, type CurrencyCode } from '@/domain/money';
 import type { Account } from '@/domain/types';
 import { BUDGET_CHANNEL_ID } from '@/features/notifications/notifications';
 import { isPrivacyModeOn } from '@/features/privacy/privacy-settings';
+import { loadQuietHours, outOfQuietHours } from '@/features/notifications/quiet-hours';
 
 const PREFIX = 'card-';
 const REMIND_DAYS_BEFORE_DUE = 3;
@@ -93,6 +94,7 @@ export async function rescheduleCardReminders(db: SQLiteDatabase, currency: Curr
     const cards = (await listAccounts(db, today, { archived: 'exclude' })).filter((a) => a.type === 'credit_card');
     const withBills = await Promise.all(cards.map(async (card) => ({ card, bill: await getLatestCardBill(db, card, today) })));
     const plan = planCardReminders(withBills, new Date(), currency, await isPrivacyModeOn(db));
+    const quiet = await loadQuietHours(db);
 
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
     await Promise.all(
@@ -106,7 +108,7 @@ export async function rescheduleCardReminders(db: SQLiteDatabase, currency: Curr
         content: { title: reminder.title, body: reminder.body },
         trigger: {
           type: SchedulableTriggerInputTypes.DATE,
-          date: toLocalDate(reminder.date, reminder.hour),
+          date: outOfQuietHours(toLocalDate(reminder.date, reminder.hour), quiet),
           ...(Platform.OS === 'android' ? { channelId: BUDGET_CHANNEL_ID } : {}),
         },
       });

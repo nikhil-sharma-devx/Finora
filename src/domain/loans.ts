@@ -18,7 +18,15 @@ export interface LoanTerms {
   annualRateBp: number;
   tenureMonths: number;
   firstEmiDate: IsoDate;
+  /**
+   * Amounts the user set for particular instalments (1-based number -> amount),
+   * e.g. when a credit line like Slice bills different amounts some months.
+   */
+  emiOverrides?: Readonly<Record<number, number>>;
 }
+
+/** How many extra months a schedule may run past its tenure when changed amounts leave something unpaid. */
+const MAX_EXTENSION_MONTHS = 120;
 
 export interface Installment {
   date: IsoDate;
@@ -28,20 +36,30 @@ export interface Installment {
   balanceAfterMinor: number;
 }
 
-/** The full amortisation schedule. The last installment clears any rounding remainder. */
+/**
+ * The full amortisation schedule. The last scheduled instalment clears any
+ * rounding remainder. Instalments the user changed are paid as entered: a
+ * larger one pays the loan off sooner; a smaller one leaves more to pay, which
+ * the last instalment (or, if that one was changed too, extra months) clears.
+ */
 export function amortisation(loan: LoanTerms): Installment[] {
   const emi = emiMinor(loan.principalMinor, loan.annualRateBp, loan.tenureMonths);
   const r = loan.annualRateBp / 10000 / 12;
+  const overrides = loan.emiOverrides ?? {};
   let balance = loan.principalMinor;
   const rows: Installment[] = [];
-  for (let n = 0; n < loan.tenureMonths; n++) {
+  for (let n = 0; balance > 0 && n < loan.tenureMonths + MAX_EXTENSION_MONTHS; n++) {
     const interest = Math.round(balance * r);
-    const last = n === loan.tenureMonths - 1;
-    const principal = last ? balance : Math.min(Math.max(emi - interest, 0), balance);
+    const payoff = balance + interest; // what clears the loan this month
+    const custom = overrides[n + 1];
+    const payment =
+      custom !== undefined ? Math.min(Math.max(custom, 0), payoff) : n >= loan.tenureMonths - 1 ? payoff : Math.min(emi, payoff);
+    // A payment below the month's interest adds the shortfall to the balance.
+    const principal = payment - interest;
     balance -= principal;
     rows.push({
       date: occurrence(loan.firstEmiDate, 'monthly', n),
-      emiMinor: last ? principal + interest : emi,
+      emiMinor: payment,
       interestMinor: interest,
       principalMinor: principal,
       balanceAfterMinor: balance,
@@ -66,7 +84,8 @@ export function loanStatus(loan: LoanTerms, today: IsoDate): LoanStatus {
   const rows = amortisation(loan);
   const paid = rows.filter((row) => row.date <= today);
   return {
-    emiMinor: rows[0]?.emiMinor ?? 0,
+    // The regular instalment (months the user changed do not alter it).
+    emiMinor: emiMinor(loan.principalMinor, loan.annualRateBp, loan.tenureMonths),
     paidInstallments: paid.length,
     remainingInstallments: rows.length - paid.length,
     outstandingPrincipalMinor: paid.at(-1)?.balanceAfterMinor ?? loan.principalMinor,

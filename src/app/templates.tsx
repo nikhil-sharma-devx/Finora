@@ -6,7 +6,7 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccountSelect, CategoryBadge, CategoryPicker, TRANSFER_BADGE_COLOR } from '@/components/finance';
@@ -32,6 +32,7 @@ import { useSettings } from '@/features/settings/settings-context';
 import { compactMoney, useQuickLog } from '@/features/templates/use-quick-log';
 import { encodeDrafts } from '@/features/voice/drafts';
 import { useLiveQuery } from '@/lib/use-live-query';
+import { KeyboardView } from '@/ui/keyboard-view';
 import { Button, Card, Divider, EmptyState, IconBadge, IconButton, ListRow, Segmented, Skeleton, Text, TextField } from '@/ui/primitives';
 import { MAX_CONTENT_WIDTH } from '@/ui/layout';
 import { radius, space, useTheme } from '@/ui/theme';
@@ -107,7 +108,7 @@ function TemplateListScreen() {
           <EmptyState
             icon="zap"
             title="No templates yet"
-            message="Save things you log often, like “Chai ₹20” or “Metro ₹40”, and add them with one tap from the new transaction screen."
+            message="Save things you log often, like “Chai ₹20” or “Metro ₹40”, and fill them in with one tap on the new transaction screen."
             action="Create a template"
             onAction={() => openEditor('new')}
           />
@@ -312,7 +313,7 @@ function TemplateForm({
   }
 
   return (
-    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: t.background }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardView style={[styles.flex, { backgroundColor: t.background }]}>
       <Stack.Screen options={{ title }} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <TextField
@@ -340,7 +341,7 @@ function TemplateForm({
           onChangeText={setAmountText}
           placeholder="Ask each time"
           keyboardType="decimal-pad"
-          helper="With an amount, one tap adds it. Leave empty to type the amount each time."
+          helper="Filled in when you tap the template; you can still change it before saving. Leave empty to type it each time."
           error={amountInvalid ? 'Enter an amount greater than zero, or leave it empty.' : null}
         />
         {kind === 'transfer' ? (
@@ -368,7 +369,7 @@ function TemplateForm({
         {template && <Button title="Delete" icon="trash-2" variant="danger" onPress={remove} style={styles.sideButton} />}
         <Button title={template ? 'Save' : 'Create template'} onPress={save} loading={saving} disabled={name.trim() === '' || amountInvalid} style={styles.flex} />
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardView>
   );
 }
 

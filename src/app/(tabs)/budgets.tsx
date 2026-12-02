@@ -6,6 +6,7 @@ import { GoalsView } from '@/features/plan/goals-view';
 import { RecurringView } from '@/features/plan/recurring-view';
 import { ProLock } from '@/features/pro/pro-lock';
 import { useIsPro } from '@/features/pro/use-is-pro';
+import { HeaderActions } from '@/features/privacy/privacy-toggle';
 import { IconButton, Screen, ScreenHeader, Segmented } from '@/ui/primitives';
 
 type View = 'budgets' | 'recurring' | 'goals';
@@ -28,7 +29,14 @@ export default function PlanScreen() {
 
   return (
     <Screen tabBar>
-      <ScreenHeader title="Plan" right={<IconButton icon="plus" label={ADD_LABEL[view]} variant="primary" onPress={() => router.push(ADD_ROUTE[view])} />} />
+      <ScreenHeader
+        title="Plan"
+        right={
+          <HeaderActions>
+            <IconButton icon="plus" label={ADD_LABEL[view]} variant="primary" onPress={() => router.push(ADD_ROUTE[view])} />
+          </HeaderActions>
+        }
+      />
       <Segmented
         options={[
           { value: 'budgets', label: 'Budgets' },

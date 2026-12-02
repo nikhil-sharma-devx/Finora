@@ -15,6 +15,7 @@ import { rescheduleRecurringReminders } from '@/features/reminders/recurring-rem
 import { useSettings } from '@/features/settings/settings-context';
 
 import { rescheduleCardReminders } from './card-reminders';
+import { catchUpEmis } from './emi-catch-up';
 
 const DEBOUNCE_MS = 5000;
 
@@ -39,7 +40,11 @@ export function CardRemindersScheduler() {
       rescheduleRecurringReminders(db, currency);
       rescheduleDailyDigest(db);
     };
-    const catchUp = () => processDueRecurring(db, todayIso()).catch((e) => console.warn('Recurring catch-up failed', e));
+    const catchUp = () =>
+      processDueRecurring(db, todayIso())
+        .catch((e) => console.warn('Recurring catch-up failed', e))
+        .then(() => catchUpEmis(db))
+        .catch((e) => console.warn('EMI catch-up failed', e));
 
     let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
       catchUp().finally(reschedule);
