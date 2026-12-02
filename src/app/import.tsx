@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccountSelect, CategoryBadge, TRANSFER_BADGE_COLOR } from '@/components/finance';
 import { listAccounts } from '@/db/accounts-repository';
-import { loadCategoryRules } from '@/db/planning-repository';
+import { learnCategory, loadCategoryRules } from '@/db/planning-repository';
 import { findExistingDedupeKeys, importTransactions, listCategories } from '@/db/repository';
 import { accountLabel } from '@/domain/accounts';
 import { formatDay, todayIso } from '@/domain/dates';
@@ -23,6 +23,7 @@ import { parseStatement } from '@/import/parse-statement';
 import { PdfPasswordError, usePdfExtractor } from '@/import/pdf/pdf-extractor';
 import { itemsToLines, pdfItemsToTable } from '@/import/pdf/text-to-table';
 import { planImport, type PlannedImport } from '@/import/plan-import';
+import { OfficePasswordError } from '@/import/office-crypto';
 import { readStatementFile } from '@/import/read-file';
 import { parseWithMapping } from '@/import/tabular-parser';
 import type { ParseResult, Table } from '@/import/types';
@@ -32,6 +33,8 @@ import { Button, Card, IconBadge, Money, Text, TextField } from '@/ui/primitives
 import { Sheet } from '@/ui/sheet';
 import { radius, space, useTheme } from '@/ui/theme';
 import { useToast } from '@/ui/toast';
+import { payeeGroupId, unknownPayees, WhoPaidSection, type PayeeGroup } from '@/features/import/who-paid';
+import { withAppLockPaused } from '@/features/lock/lock-pause';
 
 interface PreviewItem extends PlannedImport {
   alreadyImported: boolean;
@@ -46,7 +49,7 @@ interface Preview {
 
 const STEPS: { icon: IconName; text: string }[] = [
   { icon: 'download', text: 'Download your statement (PDF, CSV or Excel) from your bank, card or UPI app, or save the PDF from its email.' },
-  { icon: 'file-up', text: 'Choose the file. It is read on your phone and never uploaded.' },
+  { icon: 'file-up', text: 'Choose the file. It is read on your phone, and nothing is uploaded unless you ask Finora to detect an unfamiliar layout.' },
   { icon: 'circle-check', text: 'Review the transactions and import. Duplicates are skipped automatically.' },
 ];
 
@@ -61,17 +64,19 @@ export default function ImportScreen() {
   const { currency } = useSettings();
 
   const [categoriesById, setCategoriesById] = useState<Map<string, Category>>(new Map());
+  const [activeCategories, setActiveCategories] = useState<Category[]>([]);
   const [accounts, setAccounts] = useState<AccountWithBalance[]>([]);
   const [accountId, setAccountId] = useState<string | null>(params.accountId ?? null);
   const [busy, setBusy] = useState<'reading' | 'importing' | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const pdf = usePdfExtractor();
-  /** A password-protected PDF waiting for its password. */
-  const [locked, setLocked] = useState<{ uri: string; name: string; incorrect: boolean } | null>(null);
+  /** A password-protected statement (PDF or Excel) waiting for its password. */
+  const [locked, setLocked] = useState<{ uri: string; name: string; incorrect: boolean; kind: 'pdf' | 'sheet' } | null>(null);
   const [password, setPassword] = useState('');
 
   useEffect(() => {
     listCategories(db, { includeArchived: true }).then((all) => setCategoriesById(new Map(all.map((c) => [c.id, c]))));
+    listCategories(db).then(setActiveCategories);
     listAccounts(db, todayIso()).then((all) => {
       setAccounts(all);
       if (!params.accountId && all.length > 0) setAccountId(all[0].id);
@@ -81,6 +86,24 @@ export default function ImportScreen() {
   const account = accounts.find((a) => a.id === accountId) ?? null;
   const accountsById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
   const selectedCount = useMemo(() => preview?.items.filter((i) => i.selected).length ?? 0, [preview]);
+  const unknown = useMemo(() => (preview ? unknownPayees(preview.items) : []), [preview]);
+
+  /** Sets the category of every payment to this payee in the file, and remembers it for later imports. */
+  async function assignPayee(group: PayeeGroup, categoryId: string) {
+    setPreview(
+      (p) =>
+        p && {
+          ...p,
+          items: p.items.map((item) =>
+            !item.transferReason && payeeGroupId(item.line.description, item.transaction.kind) === group.id
+              ? { ...item, transaction: { ...item.transaction, categoryId } }
+              : item,
+          ),
+        },
+    );
+    if (group.kind !== 'transfer') await learnCategory(db, group.sample, group.kind, categoryId).catch(() => {});
+    toast({ message: `${group.label}: ${categoriesById.get(categoryId)?.name ?? 'category'} set for ${group.count} ${group.count === 1 ? 'payment' : 'payments'}` });
+  }
 
   async function showPreview(parsed: ParseResult, fileName: string) {
     const planned = planImport(parsed.lines, account, accounts, await loadCategoryRules(db));
@@ -96,21 +119,29 @@ export default function ImportScreen() {
   }
 
   async function pickFile() {
-    const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
+    const result = await withAppLockPaused(() => DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true }));
     if (result.canceled) return;
     const asset = result.assets[0];
     if (/\.pdf$/i.test(asset.name) || asset.mimeType === 'application/pdf') {
       await readPdf(asset.uri, asset.name);
       return;
     }
+    await readSheet(asset.uri, asset.name);
+  }
+
+  /** Reads a CSV or Excel statement on the phone; asks for the password if the workbook is protected. */
+  async function readSheet(uri: string, name: string, sheetPassword?: string) {
     setBusy('reading');
     try {
-      const tables = await readStatementFile(asset.uri, asset.name);
+      const tables = await readStatementFile(uri, name, sheetPassword);
+      setLocked(null);
+      setPassword('');
       const parsed = parseStatement(tables);
-      if (parsed && parsed.lines.length > 0) await showPreview(parsed, asset.name);
-      else offerAiDetection(tables, asset.name);
+      if (parsed && parsed.lines.length > 0) await showPreview(parsed, name);
+      else offerAiDetection(tables, name);
     } catch (e) {
-      Alert.alert('Could not read file', e instanceof Error ? e.message : String(e));
+      if (e instanceof OfficePasswordError) setLocked({ uri, name, incorrect: e.incorrect, kind: 'sheet' });
+      else Alert.alert('Could not read file', e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
@@ -136,7 +167,7 @@ export default function ImportScreen() {
       // Not recognised: offer AI detection on the text laid out as rows.
       else offerAiDetection([table ?? itemsToLines(items).map((line) => line.cells.map((c) => c.text))], name);
     } catch (e) {
-      if (e instanceof PdfPasswordError) setLocked({ uri, name, incorrect: e.incorrect });
+      if (e instanceof PdfPasswordError) setLocked({ uri, name, incorrect: e.incorrect, kind: 'pdf' });
       else Alert.alert('Could not read PDF', e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
@@ -181,7 +212,10 @@ export default function ImportScreen() {
       const mapping = toColumnMapping(data?.mapping, sample);
       const parsed = mapping ? parseWithMapping(table, mapping, 'ai') : null;
       if (!parsed || parsed.lines.length === 0) {
-        Alert.alert('No transactions found', 'Finora could not find a transaction table in this file. Make sure it is the CSV or Excel statement from your bank or UPI app.');
+        Alert.alert(
+          'No transactions found',
+          'Finora could not find a transaction table in this file. Make sure it is the account or card statement itself. If your bank also offers an Excel or CSV download, that one usually works best.',
+        );
         return;
       }
       await showPreview(parsed, fileName);
@@ -258,13 +292,13 @@ export default function ImportScreen() {
         )}
         <Button title="Choose statement file" icon="file-up" onPress={pickFile} loading={busy === 'reading'} />
         {pdf.element}
-        <Sheet visible={locked !== null} title="Password-protected PDF" onClose={() => setLocked(null)}>
+        <Sheet visible={locked !== null} title={locked?.kind === 'sheet' ? 'Password-protected Excel file' : 'Password-protected PDF'} onClose={() => setLocked(null)}>
           <Text variant="caption" tone="muted">
-            Banks protect statement PDFs with a password, usually a mix of your name, date of birth, customer ID or mobile number.
-            The email the statement came with says which. The password is used only on your phone and is not saved.
+            Banks protect emailed statements with a password, usually a mix of your name, date of birth, customer ID, account or
+            mobile number. The email the statement came with says which. The password is used only on your phone and is not saved.
           </Text>
           <TextField
-            label="PDF password"
+            label="Statement password"
             value={password}
             onChangeText={setPassword}
             secureTextEntry
@@ -274,14 +308,19 @@ export default function ImportScreen() {
           />
           <Button
             title="Open statement"
-            onPress={() => locked && readPdf(locked.uri, locked.name, password)}
+            onPress={() => {
+              if (!locked) return;
+              if (locked.kind === 'pdf') void readPdf(locked.uri, locked.name, password);
+              else void readSheet(locked.uri, locked.name, password);
+            }}
             loading={busy === 'reading'}
             disabled={password === '' || busy !== null}
           />
         </Sheet>
         <Text variant="caption" tone="subtle" center>
-          Works with SBI, HDFC, ICICI, Axis, Kotak, Paytm and most other banks. Card bill payments and ATM withdrawals become
-          transfers, so they aren’t counted as spending twice.
+          Works with bank and credit card statements from SBI, HDFC, ICICI, Axis, Kotak, PNB, Bank of Baroda, Canara, Union Bank,
+          IndusInd, Yes Bank, IDFC First, Amex, Paytm and most others, including password-protected files. Card bill payments
+          and ATM withdrawals become transfers, so they aren’t counted as spending twice.
         </Text>
       </ScrollView>
     );
@@ -303,7 +342,7 @@ export default function ImportScreen() {
         <Text variant="caption" tone="muted">
           {preview.items.length} found{account ? ` · into ${accountLabel(account)}` : ''}
           {duplicates > 0 ? ` · ${duplicates} already imported` : ''}
-          {preview.skippedRows > 0 ? ` · ${preview.skippedRows} unreadable rows skipped` : ''}
+          {preview.skippedRows > 0 ? ` · ${preview.skippedRows} unreadable ${preview.skippedRows === 1 ? 'row' : 'rows'} skipped` : ''}
         </Text>
         <View style={styles.selectRow}>
           <Button title="Select all" variant="ghost" size="md" onPress={() => setAll(true)} />
@@ -315,6 +354,7 @@ export default function ImportScreen() {
         data={preview.items}
         keyExtractor={(item) => item.transaction.dedupeKey}
         contentContainerStyle={styles.list}
+        ListHeaderComponent={<WhoPaidSection groups={unknown} categories={activeCategories} currency={currency} onAssign={(g, id) => void assignPayee(g, id)} />}
         renderItem={({ item, index }) => {
           const category = item.transaction.categoryId ? categoriesById.get(item.transaction.categoryId) : undefined;
           return (

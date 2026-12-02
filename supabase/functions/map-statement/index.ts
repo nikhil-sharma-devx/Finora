@@ -4,6 +4,7 @@
 // the device using the returned column layout. Gemini never sees the full
 // statement and never produces amounts itself.
 import { adminClient, json, requireUser } from '../_shared/auth.ts';
+import { callGemini } from '../_shared/gemini.ts';
 
 const MAX_ROWS = 30;
 const MAX_COLUMNS = 40;
@@ -59,7 +60,8 @@ function isStringTable(value: unknown): value is string[][] {
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
-  const user = await requireUser(req, adminClient());
+  const admin = adminClient();
+  const user = await requireUser(req, admin);
   if (!user) return json({ error: 'Not signed in' }, 401);
 
   let rows: unknown;
@@ -72,23 +74,30 @@ Deno.serve(async (req) => {
     return json({ error: `rows must be 1-${MAX_ROWS} rows of at most ${MAX_COLUMNS} short text cells` }, 400);
   }
 
-  const apiKey = Deno.env.get('GEMINI_API_KEY');
-  if (!apiKey) return json({ error: 'AI detection is not configured' }, 503);
-  const model = Deno.env.get('GEMINI_MODEL') ?? DEFAULT_MODEL;
-
+  const model = Deno.env.get('GEMINI_MODEL') || DEFAULT_MODEL;
   const table = rows.map((row, i) => `${i}: ${JSON.stringify(row)}`).join('\n');
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: INSTRUCTIONS }] },
-      contents: [{ role: 'user', parts: [{ text: table }] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA, temperature: 0 },
-    }),
-  });
+  let response: Response;
+  try {
+    // The user's own Gemini key first (if they added one), Finora's otherwise.
+    ({ response } = await callGemini(
+      { admin, userId: user.id, serverKey: Deno.env.get('GEMINI_API_KEY'), fetch },
+      `models/${encodeURIComponent(model)}:generateContent`,
+      JSON.stringify({
+        systemInstruction: { parts: [{ text: INSTRUCTIONS }] },
+        contents: [{ role: 'user', parts: [{ text: table }] }],
+        generationConfig: { responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA, temperature: 0 },
+      }),
+      AbortSignal.timeout(30_000),
+    ));
+  } catch (e) {
+    if (e instanceof Error && e.message === 'not-configured') return json({ error: 'AI detection is not configured' }, 503);
+    console.error('Gemini request failed', { reason: e instanceof Error ? e.name : 'unknown' });
+    return json({ error: 'AI detection is unavailable right now. Please try again later.' }, 502);
+  }
 
   if (!response.ok) {
-    console.error('Gemini request failed', { status: response.status, body: (await response.text()).slice(0, 500) });
+    // Status only: error bodies can quote the (masked) statement rows.
+    console.error('Gemini request failed', { status: response.status });
     return json({ error: 'AI detection is unavailable right now. Please try again later.' }, 502);
   }
 

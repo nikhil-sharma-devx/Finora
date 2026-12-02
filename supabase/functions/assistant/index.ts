@@ -10,7 +10,10 @@
 // Every answer is validated against the category and account ids the app
 // sent; unknown ids are dropped. Audio and questions are passed to Gemini and
 // never stored or logged.
+import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
+
 import { adminClient, json, requireUser } from '../_shared/auth.ts';
+import { callGemini } from '../_shared/gemini.ts';
 import {
   AGGREGATES,
   DEFAULT_MODEL,
@@ -155,20 +158,21 @@ function sanitizeFilter(raw: unknown, ctx: Context) {
 
 class UpstreamError extends Error {}
 
-async function askGemini(instructions: string, parts: unknown[], schema: unknown): Promise<unknown> {
-  const apiKey = Deno.env.get('GEMINI_API_KEY');
-  if (!apiKey) throw new Error('not-configured');
+async function askGemini(admin: SupabaseClient, userId: string, instructions: string, parts: unknown[], schema: unknown): Promise<unknown> {
   // `||`, not `??`: an empty GEMINI_MODEL secret means "use the default".
   const model = Deno.env.get('GEMINI_MODEL') || DEFAULT_MODEL;
   let response: Response;
+  let keyOwner: 'user' | 'server';
   try {
-    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify(geminiBody(instructions, parts, schema)),
-      signal: AbortSignal.timeout(30_000),
-    });
+    // The user's own key if they added one, otherwise (or if it fails) Finora's.
+    ({ response, keyOwner } = await callGemini(
+      { admin, userId, serverKey: Deno.env.get('GEMINI_API_KEY'), fetch },
+      `models/${encodeURIComponent(model)}:generateContent`,
+      JSON.stringify(geminiBody(instructions, parts, schema)),
+      AbortSignal.timeout(30_000),
+    ));
   } catch (e) {
+    if (e instanceof Error && e.message === 'not-configured') throw e;
     // Status only: never log the request, which holds the user's audio or question.
     console.error('Gemini request failed', { error: e instanceof Error ? e.name : 'unknown', model });
     throw new UpstreamError();
@@ -179,7 +183,7 @@ async function askGemini(instructions: string, parts: unknown[], schema: unknown
       .json()
       .then((b) => (typeof b?.error?.status === 'string' ? b.error.status : null))
       .catch(() => null);
-    console.error('Gemini request failed', { status: response.status, reason, model });
+    console.error('Gemini request failed', { status: response.status, reason, model, keyOwner });
     throw new UpstreamError();
   }
   const result = await response.json();
@@ -198,7 +202,8 @@ async function askGemini(instructions: string, parts: unknown[], schema: unknown
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
-  const user = await requireUser(req, adminClient());
+  const admin = adminClient();
+  const user = await requireUser(req, admin);
   if (!user) return json({ error: 'Not signed in' }, 401);
 
   const declared = Number(req.headers.get('Content-Length') ?? '0');
@@ -236,7 +241,7 @@ Deno.serve(async (req) => {
       }
       const mimeType = geminiAudioType(audio.mimeType);
       if (!mimeType) return json({ error: 'audio must be webm, ogg, mp4/m4a, aac, wav or mp3' }, 400);
-      const answer = await askGemini(VOICE_INSTRUCTIONS, voiceParts(ctx, { mimeType, data: audio.data }), VOICE_SCHEMA);
+      const answer = await askGemini(admin, user.id, VOICE_INSTRUCTIONS, voiceParts(ctx, { mimeType, data: audio.data }), VOICE_SCHEMA);
       const heard = isObject(answer) ? cleanName(answer.heard).slice(0, 200) : '';
       return json({ heard, drafts: sanitizeDrafts(answer, ctx) });
     }
@@ -246,7 +251,7 @@ Deno.serve(async (req) => {
       if (question === '' || question.length > MAX_QUESTION) return json({ error: `question must be 1-${MAX_QUESTION} characters` }, 400);
       // Optional hint from the app ("hi", "hinglish", "en"); anything malformed is ignored.
       const language = typeof body.language === 'string' && LANGUAGE.test(body.language) ? body.language : null;
-      const answer = await askGemini(QUERY_INSTRUCTIONS, queryParts(ctx, question, language), QUERY_SCHEMA);
+      const answer = await askGemini(admin, user.id, QUERY_INSTRUCTIONS, queryParts(ctx, question, language), QUERY_SCHEMA);
       const filter = sanitizeFilter(answer, ctx);
       if (!filter) return json({ error: 'The assistant returned an unexpected answer.' }, 502);
       return json({ filter });

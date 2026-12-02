@@ -62,8 +62,8 @@ describe('colour helpers', () => {
 
 describe('archive warning', () => {
   it('warns when money is still in or owed on the account', () => {
-    expect(archiveWarning({ type: 'bank', balanceMinor: 0 }, '₹0.00')).not.toMatch(/net worth/);
-    expect(archiveWarning({ type: 'bank', balanceMinor: 250000 }, '₹2,500.00')).toMatch(/^This account still has ₹2,500.00\. .*net worth/);
+    expect(archiveWarning({ type: 'bank', balanceMinor: 0 }, '₹0.00')).not.toMatch(/totals/);
+    expect(archiveWarning({ type: 'bank', balanceMinor: 250000 }, '₹2,500.00')).toMatch(/^This account still has ₹2,500.00\. .*totals/);
     expect(archiveWarning({ type: 'bank', balanceMinor: -1000 }, '₹10.00')).toMatch(/^This account is overdrawn by ₹10.00/);
     expect(archiveWarning({ type: 'credit_card', balanceMinor: -500000 }, '₹5,000.00')).toMatch(/^₹5,000.00 is still owed on this card/);
     expect(archiveWarning({ type: 'credit_card', balanceMinor: 2000 }, '₹20.00')).toMatch(/^This card is ₹20.00 in credit/);

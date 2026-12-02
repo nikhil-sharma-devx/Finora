@@ -19,6 +19,11 @@ describe('recurrence', () => {
     expect(nextOccurrenceOnOrAfter('2026-09-05', 'monthly', '2026-11-06', '2026-11-30')).toBeNull();
   });
 
+  it('steps a daily schedule one day at a time', () => {
+    expect([0, 1, 2].map((n) => occurrence('2026-02-27', 'daily', n))).toEqual(['2026-02-27', '2026-02-28', '2026-03-01']);
+    expect(monthlyEquivalentMinor(1000, 'daily')).toBe(30417); // ₹10 a day ≈ ₹304 a month
+  });
+
   it('converts to a monthly equivalent', () => {
     expect(monthlyEquivalentMinor(120000, 'yearly')).toBe(10000);
     expect(monthlyEquivalentMinor(30000, 'quarterly')).toBe(10000);
@@ -34,6 +39,12 @@ describe('merchantKey', () => {
     ['Zomato order', 'zomato'],
     ['NEFT/HDFC/SALARY ACME PVT LTD', 'salary'],
     ['12345 6789', null],
+    // People and small shops: their UPI ID keeps them apart.
+    ['UPI/DR/412345678901/RAMESH KUMAR/SBIN/9876543210@ybl/UPI', '9876543210@ybl'],
+    ['UPI/DR/412345678902/SURESH/PYTM/paytmqr2810050501@paytm/Payment', 'paytmqr2810050501@paytm'],
+    ['TO TRANSFER-UPI/DR/412345678903/RAMESH KUMAR/SBIN/UPI', 'ramesh kumar'],
+    ['UPI/DR/412345678904/BHARAT PETROLEUM/HDFC/UPI', 'bharat petroleum'],
+    ['UPI/DR/412345678905/RAMESH SINGH/ICIC/UPI', 'ramesh singh'],
   ])('%s -> %s', (text, key) => {
     expect(merchantKey(text)).toBe(key);
   });

@@ -154,3 +154,21 @@ export const CATEGORY_COLORS = [
   '#F97316', '#EF4444', '#EC4899', '#A855F7', '#6366F1', '#3B82F6', '#0EA5E9', '#06B6D4',
   '#14B8A6', '#10B981', '#84CC16', '#EAB308', '#B45309', '#64748B', '#78716C', '#0F766E',
 ] as const;
+
+/** Spoken names for the colours above (screen readers would otherwise read hex codes). */
+const COLOR_NAMES: Record<string, string> = {
+  '#F97316': 'Orange', '#EF4444': 'Red', '#EC4899': 'Pink', '#A855F7': 'Purple',
+  '#6366F1': 'Indigo', '#3B82F6': 'Blue', '#0EA5E9': 'Sky blue', '#06B6D4': 'Cyan',
+  '#14B8A6': 'Teal', '#10B981': 'Green', '#84CC16': 'Lime', '#EAB308': 'Yellow',
+  '#B45309': 'Brown', '#64748B': 'Slate grey', '#78716C': 'Stone grey', '#0F766E': 'Dark teal',
+};
+
+export function colorLabel(hex: string): string {
+  return `${COLOR_NAMES[hex.toUpperCase()] ?? 'Custom'} colour`;
+}
+
+/** "shopping-basket" -> "Shopping basket icon", for screen readers. */
+export function iconLabel(name: string): string {
+  const words = name.replace(/-/g, ' ');
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)} icon`;
+}

@@ -39,6 +39,7 @@ export function useLiveQuery<T>(load: (db: SQLiteDatabase) => Promise<T>, deps: 
             }
           })
           .catch((e: unknown) => {
+            console.warn('Live query failed', e);
             if (active && mine === generation.current) {
               setError(e instanceof Error ? e : new Error(String(e)));
               setLoading(false);

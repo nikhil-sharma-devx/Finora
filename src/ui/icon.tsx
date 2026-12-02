@@ -31,6 +31,7 @@ import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import ChevronUp from 'lucide-react-native/icons/chevron-up';
 import CircleAlert from 'lucide-react-native/icons/circle-alert';
+import CalendarRange from 'lucide-react-native/icons/calendar-range';
 import CircleCheck from 'lucide-react-native/icons/circle-check';
 import CircleEllipsis from 'lucide-react-native/icons/circle-ellipsis';
 import Clapperboard from 'lucide-react-native/icons/clapperboard';
@@ -43,6 +44,7 @@ import Download from 'lucide-react-native/icons/download';
 import Droplets from 'lucide-react-native/icons/droplets';
 import Dumbbell from 'lucide-react-native/icons/dumbbell';
 import EllipsisVertical from 'lucide-react-native/icons/ellipsis-vertical';
+import ExternalLink from 'lucide-react-native/icons/external-link';
 import Eye from 'lucide-react-native/icons/eye';
 import EyeOff from 'lucide-react-native/icons/eye-off';
 import FileUp from 'lucide-react-native/icons/file-up';
@@ -57,6 +59,7 @@ import HeartPulse from 'lucide-react-native/icons/heart-pulse';
 import History from 'lucide-react-native/icons/history';
 import House from 'lucide-react-native/icons/house';
 import Info from 'lucide-react-native/icons/info';
+import KeyRound from 'lucide-react-native/icons/key-round';
 import Landmark from 'lucide-react-native/icons/landmark';
 import Lock from 'lucide-react-native/icons/lock';
 import LogOut from 'lucide-react-native/icons/log-out';
@@ -102,6 +105,14 @@ import Utensils from 'lucide-react-native/icons/utensils';
 import Wallet from 'lucide-react-native/icons/wallet';
 import Wifi from 'lucide-react-native/icons/wifi';
 import Wrench from 'lucide-react-native/icons/wrench';
+import Circle from 'lucide-react-native/icons/circle';
+import UserPen from 'lucide-react-native/icons/user-pen';
+import LayoutDashboard from 'lucide-react-native/icons/layout-dashboard';
+import Share2 from 'lucide-react-native/icons/share-2';
+import Keyboard from 'lucide-react-native/icons/keyboard';
+import MessageCircle from 'lucide-react-native/icons/message-circle';
+import Coins from 'lucide-react-native/icons/coins';
+import BellOff from 'lucide-react-native/icons/bell-off';
 import X from 'lucide-react-native/icons/x';
 import Mic from 'lucide-react-native/icons/mic';
 import Zap from 'lucide-react-native/icons/zap';
@@ -134,6 +145,7 @@ const ICONS = {
   'chevron-right': ChevronRight,
   'chevron-up': ChevronUp,
   'circle-alert': CircleAlert,
+  'calendar-range': CalendarRange,
   'circle-check': CircleCheck,
   'circle-ellipsis': CircleEllipsis,
   clapperboard: Clapperboard,
@@ -147,6 +159,8 @@ const ICONS = {
   dumbbell: Dumbbell,
   'ellipsis-vertical': EllipsisVertical,
   eye: Eye,
+  'external-link': ExternalLink,
+  'key-round': KeyRound,
   'eye-off': EyeOff,
   'file-up': FileUp,
   fingerprint: FingerprintPattern,
@@ -206,6 +220,14 @@ const ICONS = {
   wallet: Wallet,
   wifi: Wifi,
   wrench: Wrench,
+  circle: Circle,
+  'user-pen': UserPen,
+  'layout-dashboard': LayoutDashboard,
+  'share-2': Share2,
+  'keyboard': Keyboard,
+  'message-circle': MessageCircle,
+  'coins': Coins,
+  'bell-off': BellOff,
   x: X,
   zap: Zap,
 } satisfies Record<string, LucideIcon>;

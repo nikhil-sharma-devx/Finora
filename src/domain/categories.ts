@@ -60,7 +60,7 @@ const RULES: readonly Rule[] = [
     pattern: /\b(bigbasket|blinkit|zepto|instamart|dmart|jiomart|grofers|more retail|reliance fresh|nature'?s basket)\b/,
   },
   { kind: 'expense', categoryId: 'cat_fuel', pattern: /\b(petrol|diesel|fuel|hpcl|bpcl|iocl|indian ?oil|bharat petroleum)\b/ },
-  { kind: 'expense', categoryId: 'cat_transport', pattern: /\b(uber|ola|rapido|metro|fastag|namma yatri|blusmart)\b/ },
+  { kind: 'expense', categoryId: 'cat_transport', pattern: /\b(uber|ola|rapido|metro|fastag|namma yatri|blusmart|auto (fare|ride|rickshaw)|rickshaw|autorickshaw|e-?rickshaw|toto|bus fare|bus ticket)\b/ },
   {
     kind: 'expense',
     categoryId: 'cat_travel',

@@ -12,6 +12,7 @@ import { Icon } from '@/ui/icon';
 import { Button, Card, IconBadge, Screen, SectionHeader, Text } from '@/ui/primitives';
 import { radius, space, useTheme } from '@/ui/theme';
 import { useToast } from '@/ui/toast';
+import { withAppLockPaused } from '@/features/lock/lock-pause';
 
 export default function BackupScreen() {
   const db = useSQLiteContext();
@@ -28,7 +29,7 @@ export default function BackupScreen() {
       const file = new File(Paths.cache, `finora-backup-${todayIso()}.json`);
       file.create({ overwrite: true });
       await file.write(JSON.stringify(backup));
-      await Sharing.shareAsync(file.uri, { mimeType: 'application/json', dialogTitle: 'Save your Finora backup' });
+      await withAppLockPaused(() => Sharing.shareAsync(file.uri, { mimeType: 'application/json', dialogTitle: 'Save your Finora backup' }));
       file.delete();
     } catch (e) {
       Alert.alert('Backup failed', e instanceof Error ? e.message : String(e));
@@ -38,7 +39,7 @@ export default function BackupScreen() {
   }
 
   async function restore() {
-    const picked = await DocumentPicker.getDocumentAsync({ type: ['application/json', '*/*'], copyToCacheDirectory: true });
+    const picked = await withAppLockPaused(() => DocumentPicker.getDocumentAsync({ type: ['application/json', '*/*'], copyToCacheDirectory: true }));
     if (picked.canceled) return;
     try {
       const backup = parseBackup(await new File(picked.assets[0].uri).text());

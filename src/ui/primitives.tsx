@@ -26,6 +26,7 @@ import { MASKED_AMOUNT, usePrivacy } from '@/features/privacy/privacy';
 
 import { withAlpha } from './color';
 import { Icon, type IconName } from './icon';
+import { KeyboardView } from './keyboard-view';
 import { MAX_CONTENT_WIDTH, useIsWide } from './layout';
 import { elevation, fonts, radius, space, TAB_BAR_INSET, type, useTheme, type TextVariant } from './theme';
 
@@ -136,12 +137,14 @@ export function Screen({
   return (
     <SafeAreaView edges={edges} style={[styles.flex, { backgroundColor: t.background }]}>
       {scroll ? (
-        <Animated.ScrollView
-          contentContainerStyle={[styles.screenContent, padding, column, contentStyle]}
-          keyboardShouldPersistTaps="handled"
-          refreshControl={refreshControl}>
-          {children}
-        </Animated.ScrollView>
+        <KeyboardView style={styles.flex}>
+          <Animated.ScrollView
+            contentContainerStyle={[styles.screenContent, padding, column, contentStyle]}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={refreshControl}>
+            {children}
+          </Animated.ScrollView>
+        </KeyboardView>
       ) : (
         <View style={[styles.flex, bareColumn, contentStyle]}>{children}</View>
       )}

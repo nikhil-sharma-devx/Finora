@@ -11,6 +11,9 @@ verify_jwt = true
 [functions.assistant]
 verify_jwt = true
 
+[functions.ai-key]
+verify_jwt = true
+
 # Called by pg_cron, not by the app: no user JWT. The function checks the shared CRON_SECRET header itself.
 [functions.daily-digest]
 verify_jwt = false

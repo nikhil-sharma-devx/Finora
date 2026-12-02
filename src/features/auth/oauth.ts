@@ -2,6 +2,7 @@ import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 
 import { supabase } from '@/lib/supabase';
+import { withAppLockPaused } from '@/features/lock/lock-pause';
 
 /** Reads key=value pairs from both the query string and the #fragment of a redirect URL. */
 export function readRedirectParams(url: string): Record<string, string> {
@@ -38,7 +39,7 @@ export async function signInWithGoogle(): Promise<void> {
   });
   if (error) throw error;
 
-  const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+  const result = await withAppLockPaused(() => WebBrowser.openAuthSessionAsync(data.url, redirectTo));
   if (result.type !== 'success') throw new SignInCancelledError();
 
   const params = readRedirectParams(result.url);

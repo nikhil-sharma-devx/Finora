@@ -96,7 +96,7 @@ async function planAndSchedule(db: SQLiteDatabase, now: Date): Promise<void> {
 // Re-plans run one at a time, so an older run can never overwrite newer figures. Calls made while a
 // re-plan is waiting to start share it; a call made while one is running queues one more.
 let tail: Promise<void> = Promise.resolve();
-let waiting: Promise<void> | null = null;
+let waiting: { db: SQLiteDatabase; run: Promise<void> } | null = null;
 
 /**
  * Replaces the scheduled digest with one carrying up-to-date figures (or
@@ -107,16 +107,17 @@ let waiting: Promise<void> | null = null;
  */
 export function rescheduleDailyDigest(db: SQLiteDatabase, now?: Date): Promise<void> {
   if (Platform.OS === 'web') return Promise.resolve();
-  if (waiting) return waiting;
+  // Only share a waiting re-plan made on the same connection: the background task's connection is closed after it runs.
+  if (waiting && waiting.db === db) return waiting.run;
   const run = tail.then(async () => {
-    waiting = null;
+    if (waiting?.run === run) waiting = null;
     try {
       await planAndSchedule(db, now ?? new Date());
     } catch (e) {
       console.warn('Could not schedule the daily digest', e);
     }
   });
-  waiting = run;
+  waiting = { db, run };
   tail = run;
   return run;
 }

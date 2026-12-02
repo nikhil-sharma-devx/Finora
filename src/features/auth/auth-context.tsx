@@ -1,17 +1,13 @@
 import type { Session, User } from '@supabase/supabase-js';
 import { useSQLiteContext } from 'expo-sqlite';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 
-import { getSetting, setSetting, wipeLocalData as wipeDatabase } from '@/db/repository';
-import { unregisterPushDigestForSignOut } from '@/features/push/push-registration';
-import { clearLocalReceipts } from '@/features/receipts/receipts';
+import { getSetting, setSetting, wipeLocalData } from '@/db/repository';
+import { finishPendingSignOut, forgetSessionOnThisPhone, readStoredSession, savePendingSignOut } from '@/features/auth/pending-sign-out';
+import { captureOutbox, deleteLegacyReceiptPhotos } from '@/features/auth/sign-out-outbox';
+import { getDeviceId, unregisterPushDigestForSignOut } from '@/features/push/push-registration';
 import { supabase } from '@/lib/supabase';
-
-/** Removes everything personal from this phone: the database and receipt photos. */
-async function wipeLocalData(db: Parameters<typeof wipeDatabase>[0]): Promise<void> {
-  await wipeDatabase(db);
-  clearLocalReceipts();
-}
 
 /** The account whose data is currently stored on this phone. Absent = guest data. */
 export const SYNC_USER_KEY = 'sync_user_id';
@@ -61,6 +57,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setTimeout(async () => {
         if (next) await claimLocalData(next.user);
         if (active) setSession(next);
+        // Signing in means the phone is online: deliver anything left from an offline sign-out.
+        if (next) void finishPendingSignOut();
       }, 0);
     });
 
@@ -70,11 +68,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [claimLocalData]);
 
+  // Finish any sign-out that happened offline, at launch and whenever the app comes back to the foreground.
+  useEffect(() => {
+    deleteLegacyReceiptPhotos();
+    finishPendingSignOut();
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') finishPendingSignOut();
+    });
+    return () => sub.remove();
+  }, []);
+
   const signOut = useCallback(async () => {
+    const stored = await readStoredSession();
+    // Changes that never reached the cloud are moved out of the database before it is wiped,
+    // and uploaded to this account later (see sign-out-outbox).
+    const kept = stored ? await captureOutbox(db, stored.userId).catch(() => 0) : 0;
     // While the session still exists: stop the server sending this account's daily summary to this phone.
-    await unregisterPushDigestForSignOut(db);
-    await supabase.auth.signOut();
+    const pushRemoved = await unregisterPushDigestForSignOut(db);
+    const deviceId = await getDeviceId();
+
+    if (kept > 0) {
+      // The session must stay valid on the server to upload the outbox, so only this phone forgets it.
+      const session = (await forgetSessionOnThisPhone()) ?? stored;
+      if (session) await savePendingSignOut(session, deviceId).catch(() => {});
+    } else {
+      // 'local' forgets the session on this phone first, so it works offline, then asks the server to end it.
+      // Other devices signed in to the account stay signed in.
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if ((error || !pushRemoved) && stored) {
+        // Offline: the server could not be told. Finish it the next time the app is online.
+        await savePendingSignOut(stored, deviceId).catch(() => {});
+      }
+    }
     await wipeLocalData(db);
+    // If the phone is online after all, deliver the outbox right away.
+    void finishPendingSignOut();
   }, [db]);
 
   const deleteAccount = useCallback(async () => {
