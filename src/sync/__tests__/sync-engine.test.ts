@@ -69,6 +69,8 @@ class FakeServer {
     worth_it_reviews: new Map(),
     journal_entries: new Map(),
     snapshots: new Map(),
+    udhar_entries: new Map(),
+    udhar_payments: new Map(),
   };
   private tick = 0;
   /** Runs during an upload, to simulate the user editing while a sync is in flight. */

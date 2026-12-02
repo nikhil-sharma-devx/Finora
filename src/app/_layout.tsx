@@ -107,7 +107,8 @@ export default function RootLayout() {
                     <Stack.Screen name="profile" options={{ ...header, title: 'Your profile' }} />
                     <Stack.Screen name="backup" options={{ ...header, title: 'Backup & restore' }} />
                     <Stack.Screen name="split-form" options={modal} />
-                    <Stack.Screen name="people/index" options={{ ...header, title: 'Shared expenses' }} />
+                    <Stack.Screen name="udhar" options={{ ...header, title: 'Udhar khata' }} />
+                    <Stack.Screen name="people/index"options={{ ...header, title: 'Shared expenses' }} />
                     <Stack.Screen name="people/[id]" options={{ ...header, title: '' }} />
                     <Stack.Screen name="auth-callback" />
                   </Stack>
