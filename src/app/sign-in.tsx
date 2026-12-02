@@ -61,7 +61,9 @@ export default function SignInScreen() {
 
   const done = () => {
     toast({ message: 'Signed in. Your data is syncing' });
-    router.back();
+    // When the app sent the user here because their session ended there is nothing behind this screen: go Home.
+    if (router.canGoBack()) router.back();
+    else router.replace('/');
   };
 
   const google = () =>

@@ -366,7 +366,7 @@ export default function SettingsScreen() {
 
   return (
     <Screen tabBar>
-      <ScreenHeader title="Settings" />
+      <ScreenHeader title="Profile" />
 
       {user ? (
         <Group>
